@@ -202,6 +202,46 @@ def tmux_client_pids(env):
     return [pid for _, pid in sorted(clients, reverse=True)]
 
 
+def tmux_panes_by_tty():
+    """Map short tty (e.g. 'pts/4' or 'ttys003') -> {socket, pane, session} across all tmux sockets."""
+    panes = {}
+    uid = os.getuid() if hasattr(os, "getuid") else None
+    socks = [None]
+    for base in (f"/tmp/tmux-{uid}", f"/private/tmp/tmux-{uid}") if uid is not None else ():
+        try:
+            for name in os.listdir(base):
+                socks.append(os.path.join(base, name))
+        except OSError:
+            pass
+    seen = set()
+    for sock in socks:
+        cmd = ["tmux", "-S", sock] if sock else ["tmux"]
+        out = run(cmd + ["list-panes", "-a", "-F", "#{pane_tty}\t#{socket_path}\t#{pane_id}\t#{session_name}"])
+        for line in out.splitlines():
+            parts = line.split("\t")
+            if len(parts) != 4:
+                continue
+            tty, spath, pid_str, sess = parts
+            key = (spath, pid_str)
+            if key in seen:
+                continue
+            seen.add(key)
+            short = tty[5:] if tty.startswith("/dev/") else tty
+            panes[short] = {"socket": spath, "pane": pid_str, "session": sess}
+    return panes
+
+
+def capture_tmux_pane(tm, lines=40):
+    if not tm or not tm.get("pane"):
+        return None
+    cmd = ["tmux", "-S", tm["socket"]] if tm.get("socket") else ["tmux"]
+    out = run(cmd + ["capture-pane", "-p", "-t", tm["pane"], "-S", f"-{lines}"])
+    if not out:
+        return None
+    kept = out.rstrip().splitlines()[-60:]
+    return "\n".join(kept) if kept else None
+
+
 def ssh_client_port(pid):
     """For agents started inside an ssh login: the client's source port (links it to a Mac tab). Inside tmux,
     the port of the ssh login that is showing the agent right now."""
@@ -777,9 +817,19 @@ def main():
                                app=True, **{k: r[k] for k in ("sessionId", "title", "prompt", "state", "stateSince",
                                                               "lastActivity", "originator") + CTX_KEYS if k in r}))
 
+    tmux_by_tty = tmux_panes_by_tty() if result else {}
     for a in result:
         a["where"] = short_path(a.get("cwd"))
         a["repo"] = os.path.basename(a["cwd"]) if a.get("cwd") else None
+        if not a.get("parent") and not a.get("headless") and a.get("tty"):
+            tm = tmux_by_tty.get(a["tty"])
+            if tm:
+                a["tmux"] = tm
+                scr = capture_tmux_pane(tm, 45)
+                if scr:
+                    a["screen"] = scr
+                if not a.get("title") and tm.get("session"):
+                    a["title"] = tm["session"]
 
     sessions = [{k: r[k] for k in ("sessionId", "title", "prompt", "state", "stateSince", "lastActivity", "started", "cwd")
                  + CTX_KEYS if k in r}

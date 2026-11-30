@@ -9,7 +9,7 @@ import { getConfig, getState, saveStateSoon } from './config.mjs';
 import { run, log } from './util.mjs';
 
 const PROBE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'probe.py');
-const SSH_OPTS = [
+export const SSH_OPTS = [
   '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=6',
   // trust a machine's key the first time, like answering "yes" to ssh (a changed key is still refused)
   '-o', 'StrictHostKeyChecking=accept-new',
@@ -50,7 +50,7 @@ export const tabTitles = new Map(); // `${hostId}:${pid}` -> title of the termin
 // know the tools are there.
 export const NO_PYTHON = 'Sheepdog needs Python 3 to see agents on this Mac. Install Apple’s Command Line Tools (run xcode-select --install in Terminal), then restart Sheepdog.';
 let pythonBin;
-async function localPython() {
+export async function localPython() {
   if (pythonBin !== undefined) return pythonBin;
   if (process.env.SHEEPDOG_PYTHON) return (pythonBin = process.env.SHEEPDOG_PYTHON);
   for (const dir of (process.env.PATH || '').split(':')) {

@@ -25,7 +25,7 @@ export const DEFAULTS = {
     prNudgeHours: 4, // a teammate's PR has had no reviewer this long (0 = off)
     prRequested: true, // someone asked you to review (GitHub review source)
   },
-  board: { density: 'auto', showPrs: true, showToday: true, herder: true },
+  board: { density: 'comfortable', showPrs: true, showToday: true, herder: false },
   // where the PR review sidebar comes from: auto = the Slack channel if one is set up, else GitHub (when repos are picked)
   reviews: { source: 'auto' }, // auto | slack | github
   tickets: { pattern: '\\b[A-Z][A-Z0-9]{1,9}-\\d+\\b', link: '', suggestDismissed: false },

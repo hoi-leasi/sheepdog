@@ -83,10 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     private func focus(_ key: String, fallbackToBoard: Bool) {
-        guard !key.isEmpty else { if fallbackToBoard { board.show(route: "board") }; return }
-        api.focus(key) { [weak self] ok, _ in
-            if !ok && fallbackToBoard { self?.board.show(route: "board") }
-        }
+        board.show(route: "board")
     }
 
     // ------------------------------------------------------------ messages from the web page

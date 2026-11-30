@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { existsSync, readFileSync } from 'node:fs';
 import { getConfig, getState, saveStateSoon } from './config.mjs';
-import { hostState, tabTitles } from './hosts.mjs';
+import { hostState, tabTitles, SSH_OPTS, validSshTarget } from './hosts.mjs';
 import { run, log } from './util.mjs';
 
 const IS_MAC = process.platform === 'darwin';
@@ -19,6 +19,7 @@ const IS_MAC = process.platform === 'darwin';
 const CMUX_APP = [path.join('/Applications', 'cmux.app'), path.join(os.homedir(), 'Applications', 'cmux.app')]
   .map((a) => path.join(a, 'Contents', 'Resources', 'bin', 'cmux')).find((p) => existsSync(p)) || '/Applications/cmux.app/Contents/Resources/bin/cmux';
 const ITERM_APP = '/Applications/iTerm.app';
+const TERMINAL_APP = '/System/Applications/Utilities/Terminal.app';
 let targets = new Map();
 let lastSurfaces = [];
 let matchVia = new Map(); // `${hostId}:${pid}` -> { app: 'cmux'|'iterm', ... }
@@ -45,7 +46,7 @@ export async function cmuxSocketMode() {
 export const cmuxBlocks = (mode) => mode === 'cmuxOnly' || mode === 'off';
 
 export function terminalsInstalled() {
-  return { cmux: IS_MAC && existsSync(CMUX_APP), iterm: IS_MAC && existsSync(ITERM_APP) };
+  return { cmux: IS_MAC && existsSync(CMUX_APP), iterm: IS_MAC && existsSync(ITERM_APP), terminal: IS_MAC && existsSync(TERMINAL_APP) };
 }
 
 export const CMUX_BIN = CMUX_APP;
@@ -92,6 +93,28 @@ async function itermSessions() {
   return out.trim().split('\n').filter(Boolean).map((line) => {
     const [win, tty, title] = line.split('\t');
     return { app: 'iterm', window: win, tty: shortTty(tty), id: `iterm:${tty}`, title, titles: [normTitle(title)].filter(Boolean) };
+  });
+}
+
+const TERMINAL_LIST = `
+set out to ""
+tell application "Terminal"
+  repeat with w in windows
+    repeat with t in tabs of w
+      set out to out & (id of w) & tab & (tty of t) & tab & (custom title of t) & linefeed
+    end repeat
+  end repeat
+end tell
+return out`;
+
+async function terminalSessions() {
+  if (!terminalsInstalled().terminal) return [];
+  const running = await run('pgrep', ['-x', 'Terminal']).then(() => true, () => false);
+  if (!running) return [];
+  const out = await run('osascript', ['-e', TERMINAL_LIST], { timeout: 8000 }).catch(() => '');
+  return out.trim().split('\n').filter(Boolean).map((line) => {
+    const [win, tty, title] = line.split('\t');
+    return { app: 'terminal', window: win, tty: shortTty(tty), id: `terminal:${tty}`, title, titles: [normTitle(title)].filter(Boolean) };
   });
 }
 
@@ -257,12 +280,18 @@ export async function updateTabTargets() {
         (hostId === 'local' ? local : remote).push({ hostId, a });
       }
     }
-    const [cm, it, ssh, procs] = await Promise.all([cmuxSurfaces().catch(() => []), itermSessions().catch(() => []), sshClients(), processTable()]);
+    const [cm, it, termApp, ssh, procs] = await Promise.all([
+      cmuxSurfaces().catch(() => []),
+      itermSessions().catch(() => []),
+      terminalSessions().catch(() => []),
+      sshClients(),
+      processTable(),
+    ]);
     const loginTabs = cm.length ? await cmuxTabLogins(procs).catch(() => new Map()) : new Map();
     const tmuxPanes = loginTabs.size ? await localTmuxPanes().catch(() => new Map()) : new Map();
     const byRef = new Map(cm.map((s) => [s.surface, s]));
     const ownTab = (pid) => (loginTabs.size ? byRef.get(tabOfProcess(pid, procs, loginTabs, tmuxPanes)) : null);
-    const surfaces = [...cm, ...it];
+    const surfaces = [...cm, ...it, ...termApp];
     const envIds = await cmuxIdsFromEnv([...local.map((x) => x.a.pid), ...[...ssh.values()].map((c) => c.pid)]);
     const byId = new Map(cm.filter((s) => s.id).map((s) => [String(s.id).toUpperCase(), s]));
     const byTty = new Map(surfaces.filter((s) => s.tty).map((s) => [s.tty, s]));
@@ -304,6 +333,15 @@ export async function updateTabTargets() {
     for (const [k, t] of next) tabTitles.set(k, t.title);
     targets = next;
     matchVia = via;
+
+    // Populate live screen output for non-tmux agents matched to a local terminal tab so the board has it ready.
+    for (const { hostId, a } of [...local, ...remote]) {
+      if (a.headless || a.parent || a.tmux?.pane) continue;
+      const key = `${hostId}:${a.pid}`;
+      if (targets.has(key)) {
+        readScreen(key, 45).then(({ text }) => { if (text) a.screen = text; }, () => {});
+      }
+    }
   } catch (e) {
     log('tab mapping failed:', e.message);
   }
@@ -363,22 +401,134 @@ end run`, tty]);
 }
 
 // ---------------------------------------------------------------- answering an agent from the board
-// cmux can read a tab's screen and type into it, so the board can show what a waiting agent is asking and
-// send the answer without switching tabs. It works for any agent (local, over ssh, inside tmux), because it
-// is the tab itself that is read and typed into. Only cmux for now.
-export const canReply = (key) => targets.get(key)?.app === 'cmux';
+// Sheepdog acts as a middleman that reads an agent's terminal screen and relays messages/keys directly to the CLI:
+//   1. tmux (local or remote over SSH) — needs no cmux or terminal window at all
+//   2. cmux (macOS)
+//   3. iTerm2 or macOS default Terminal.app (macOS)
+function agentAndHost(key) {
+  const idx = String(key || '').lastIndexOf(':');
+  if (idx <= 0) return null;
+  const hostId = key.slice(0, idx);
+  const pid = Number(key.slice(idx + 1));
+  if (!hostId || !pid) return null;
+  const hs = hostState.get(hostId);
+  const agent = hs?.agents?.find((a) => a.pid === pid);
+  const host = getConfig().hosts.find((h) => h.id === hostId);
+  return agent && host ? { agent, host } : null;
+}
+
+export const canReply = (key) => {
+  const ah = agentAndHost(key);
+  if (ah?.agent?.tmux?.pane) return true;
+  const app = targets.get(key)?.app;
+  return app === 'cmux' || app === 'iterm' || app === 'terminal';
+};
+
 const KEYS = new Set(['enter', 'escape', 'tab', 'shift+tab', 'up', 'down', 'left', 'right', 'backspace']);
+const TMUX_KEYS = { enter: 'Enter', escape: 'Escape', tab: 'Tab', 'shift+tab': 'BTab', up: 'Up', down: 'Down', left: 'Left', right: 'Right', backspace: 'BSpace' };
+const SSH_TMUX_PY = `
+import json, subprocess, sys, time
+req = json.loads(sys.stdin.read())
+sock, pane, act = req.get("socket"), req.get("pane"), req.get("action")
+base = ["tmux", "-S", sock] if sock else ["tmux"]
+if act == "send":
+    if req.get("press"):
+        subprocess.run(base + ["send-keys", "-t", pane, req["press"]], check=True, timeout=5)
+    else:
+        line = req.get("text") or ""
+        if line:
+            subprocess.run(base + ["send-keys", "-t", pane, "-l", "--", line], check=True, timeout=5)
+        if req.get("enter", True):
+            subprocess.run(base + ["send-keys", "-t", pane, "Enter"], check=True, timeout=5)
+    time.sleep(0.15)
+lines = int(req.get("lines") or 45)
+out = subprocess.run(base + ["capture-pane", "-p", "-t", pane, "-S", f"-{lines}"], capture_output=True, text=True, timeout=5).stdout
+kept = out.rstrip().splitlines()[-max(60, lines):]
+print("\\n".join(kept))
+`;
+
+async function runTmux(ah, payload) {
+  const { agent, host } = ah;
+  const tm = agent.tmux;
+  if (host.type === 'local') {
+    const base = tm.socket ? ['-S', tm.socket] : [];
+    if (payload.action === 'send') {
+      if (payload.press) {
+        await run(TMUX_BIN, [...base, 'send-keys', '-t', tm.pane, payload.press], { timeout: 5000 });
+      } else {
+        if (payload.text) await run(TMUX_BIN, [...base, 'send-keys', '-t', tm.pane, '-l', '--', payload.text], { timeout: 5000 });
+        if (payload.enter !== false) await run(TMUX_BIN, [...base, 'send-keys', '-t', tm.pane, 'Enter'], { timeout: 5000 });
+      }
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    const lines = Math.min(200, Math.max(5, Number(payload.lines) || 45));
+    const out = await run(TMUX_BIN, [...base, 'capture-pane', '-p', '-t', tm.pane, '-S', `-${lines}`], { timeout: 5000 });
+    const text = out.replace(/\s+$/, '').split('\n').slice(-Math.max(60, lines)).join('\n');
+    agent.screen = text;
+    return text;
+  }
+  if (!validSshTarget(host.ssh)) throw new Error('Invalid SSH host');
+  const out = await run('ssh', [...SSH_OPTS, host.ssh, 'python3', '-c', SSH_TMUX_PY], {
+    input: JSON.stringify({ socket: tm.socket, pane: tm.pane, ...payload }),
+    timeout: 10000,
+  });
+  const text = out.replace(/\s+$/, '');
+  agent.screen = text;
+  return text;
+}
 
 function cmuxTarget(key) {
   const t = targets.get(key);
   if (!t) throw new Error('No terminal tab found for this agent');
-  if (t.app !== 'cmux') throw new Error('Answering from Sheepdog works in cmux tabs only');
+  if (t.app !== 'cmux') throw new Error('Answering from Sheepdog works in cmux, tmux, iTerm2 or Terminal');
   return ['--workspace', t.workspace, '--surface', t.surface];
 }
 
 /** The last lines on the agent's screen (plain text), and the part of it that is the agent's question. */
 export async function readScreen(key, lines = 40, { scrollback = false } = {}) {
-  const text = (await cmux(['read-screen', ...cmuxTarget(key), ...(scrollback ? ['--scrollback'] : []), '--lines', String(Math.min(200, Math.max(5, lines)))])).replace(/\s+$/, '');
+  const n = Math.min(200, Math.max(5, lines));
+  const ah = agentAndHost(key);
+  if (ah?.agent?.tmux?.pane) {
+    const text = await runTmux(ah, { action: 'read', lines: n });
+    return { text, question: questionOf(text) };
+  }
+  const t = targets.get(key);
+  if (!t) throw new Error('No terminal tab or tmux session found for this agent');
+  let text = '';
+  if (t.app === 'cmux') {
+    text = (await cmux(['read-screen', ...cmuxTarget(key), ...(scrollback ? ['--scrollback'] : []), '--lines', String(n)])).replace(/\s+$/, '');
+  } else if (t.app === 'iterm') {
+    const raw = await run('osascript', ['-e', `
+on run argv
+  set want to item 1 of argv
+  tell application "iTerm2"
+    repeat with w in windows
+      repeat with tb in tabs of w
+        repeat with s in sessions of tb
+          if tty of s is want then return contents of s
+        end repeat
+      end repeat
+    end repeat
+  end tell
+  return ""
+end run`, `/dev/${t.tty}`], { timeout: 5000 });
+    text = raw.replace(/\s+$/, '').split('\n').slice(-n).join('\n');
+  } else if (t.app === 'terminal') {
+    const raw = await run('osascript', ['-e', `
+on run argv
+  set want to item 1 of argv
+  tell application "Terminal"
+    repeat with w in windows
+      repeat with tb in tabs of w
+        if tty of tb is want then return contents of tb
+      end repeat
+    end repeat
+  end tell
+  return ""
+end run`, `/dev/${t.tty}`], { timeout: 5000 });
+    text = raw.replace(/\s+$/, '').split('\n').slice(-n).join('\n');
+  }
+  if (ah?.agent && text) ah.agent.screen = text;
   return { text, question: questionOf(text) };
 }
 
@@ -407,20 +557,67 @@ export function questionOf(text, max = 18) {
   return out.map((l) => l.slice(Number.isFinite(indent) ? indent : 0)).join('\n');
 }
 
-/** Type text into the agent's tab (then Enter unless `enter` is false), or press one of KEYS. */
+const ASCII_KEYS = { enter: '\r', escape: '\x1b', tab: '\t', 'shift+tab': '\x1b[Z', up: '\x1b[A', down: '\x1b[B', left: '\x1b[D', right: '\x1b[C', backspace: '\x7f' };
+
+/** Type text into the agent's tab/session (then Enter unless `enter` is false), or press one of KEYS. */
 export async function sendToAgent(key, { text, press, enter = true } = {}) {
-  const at = cmuxTarget(key);
-  if (press) {
-    if (!KEYS.has(press)) throw new Error('Unknown key');
-    await cmux(['send-key', ...at, press]);
-  } else {
-    // one line, no control characters; cmux reads \n, \t … in sent text as keys, so the text goes in pieces
-    // that each end at a backslash, which keeps every backslash literal
-    const line = String(text ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 4000);
-    for (const piece of line.match(/[^\\]*\\|[^\\]+$/g) || []) await cmux(['send', ...at, '--', piece]);
-    if (enter) await cmux(['send-key', ...at, 'enter']);
+  if (press && !KEYS.has(press)) throw new Error('Unknown key');
+  const line = String(text ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 4000);
+  const ah = agentAndHost(key);
+  if (ah?.agent?.tmux?.pane) {
+    const screen = await runTmux(ah, { action: 'send', text: line, press: press ? TMUX_KEYS[press] : null, enter });
+    log('sent via tmux to', key, press ? `key ${press}` : `${line.length} characters`);
+    return { ok: true, screen, question: questionOf(screen, 22) };
   }
-  log('sent to', key, press ? `key ${press}` : `${String(text ?? '').length} characters`);
+  const t = targets.get(key);
+  if (!t) throw new Error('No terminal tab or tmux session found for this agent');
+  if (t.app === 'cmux') {
+    const at = cmuxTarget(key);
+    if (press) {
+      await cmux(['send-key', ...at, press]);
+    } else {
+      for (const piece of line.match(/[^\\]*\\|[^\\]+$/g) || []) await cmux(['send', ...at, '--', piece]);
+      if (enter) await cmux(['send-key', ...at, 'enter']);
+    }
+  } else if (t.app === 'iterm') {
+    const payload = press ? ASCII_KEYS[press] : line;
+    const nl = !press && enter ? 'YES' : 'NO';
+    await run('osascript', ['-e', `
+on run argv
+  set want to item 1 of argv
+  set msg to item 2 of argv
+  tell application "iTerm2"
+    repeat with w in windows
+      repeat with tb in tabs of w
+        repeat with s in sessions of tb
+          if tty of s is want then
+            tell s to write text msg newline ${nl}
+            return "ok"
+          end if
+        end repeat
+      end repeat
+    end repeat
+  end tell
+end run`, `/dev/${t.tty}`, payload], { timeout: 5000 });
+  } else if (t.app === 'terminal') {
+    const payload = press ? ASCII_KEYS[press] : line;
+    await run('osascript', ['-e', `
+on run argv
+  set want to item 1 of argv
+  set msg to item 2 of argv
+  tell application "Terminal"
+    repeat with w in windows
+      repeat with tb in tabs of w
+        if tty of tb is want then
+          do script msg in tb
+          return "ok"
+        end if
+      end repeat
+    end repeat
+  end tell
+end run`, `/dev/${t.tty}`, payload], { timeout: 5000 });
+  }
+  log('sent to', key, press ? `key ${press}` : `${line.length} characters`);
   return { ok: true };
 }
 

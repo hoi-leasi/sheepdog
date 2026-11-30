@@ -9,7 +9,7 @@ import { getConfig, publicConfig, patchConfig, updateConfig, resetConfig, CONFIG
 import { ghReviews, refreshGithubReviews } from './reviews-github.mjs';
 import * as herder from './herder.mjs';
 import { hostState, pollAllHosts, testHost, sshConfigHosts, validSshTarget, NO_PYTHON } from './hosts.mjs';
-import { updateTabTargets, focusAgent, isFocusable, terminalsInstalled, requestAutomation, cmuxSocketMode, cmuxBlocks, CMUX_FIX, CMUX_BIN, listTabs, linkTab, focusVia, canReply, readScreen, sendToAgent } from './terminal.mjs';
+import { updateTabTargets, focusAgent, isFocusable, terminalsInstalled, requestAutomation, cmuxSocketMode, cmuxBlocks, CMUX_FIX, CMUX_BIN, listTabs, linkTab, focusVia, canReply, readScreen, sendToAgent, questionOf } from './terminal.mjs';
 import * as gh from './github.mjs';
 import * as sl from './slack.mjs';
 import * as history from './history.mjs';
@@ -81,7 +81,13 @@ function boardState() {
   const c = getConfig();
   const hosts = c.hosts.map((h) => {
     const s = hostState.get(h.id) || {};
-    const agents = (s.agents || []).map((a) => ({ ...a, focusable: !!a.pid && isFocusable(`${h.id}:${a.pid}`), focusVia: a.pid ? focusVia(`${h.id}:${a.pid}`) : null, canReply: !!a.pid && canReply(`${h.id}:${a.pid}`) }));
+    const agents = (s.agents || []).map((a) => ({
+      ...a,
+      focusable: !!a.pid && isFocusable(`${h.id}:${a.pid}`),
+      focusVia: a.pid ? focusVia(`${h.id}:${a.pid}`) : null,
+      canReply: !!a.pid && canReply(`${h.id}:${a.pid}`),
+      question: a.screen ? questionOf(a.screen, 24) : null,
+    }));
     return { id: h.id, name: h.name, type: h.type, enabled: h.enabled, ok: !!s.ok, at: s.at || 0, error: s.error || null, fix: s.fix || null,
       hostname: s.host, ncpu: s.ncpu, load: s.load, mem: s.mem, disk: s.disk, now: s.now, agents };
   });

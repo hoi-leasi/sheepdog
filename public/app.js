@@ -113,19 +113,72 @@ function ticketHtml(t) {
     : `<span class="tk">${esc(t)}</span>`;
 }
 
-function card(a) {
+const cardDrafts = new Map(); // focusKey -> draft text
+const fullScreenCards = new Set(); // focusKey -> show full terminal capture
+
+function cardBandHtml(a) {
   const label = { turn: 'Your turn', working: 'Working', idle: 'Idle' }[a.status];
-  const title = a.title || a.prompt || `${kindName(a.kind)} in ${a.repo || '?'}`;
   const tok = fmtTokens(a.tokens);
-  const ctx = tok ? `<div class="ctx"><span>${tok} tokens</span></div>` : '';
-  return `<div class="card ${a.status} ${a.focusable ? '' : 'nofocus'}" data-act="focus" data-key="${esc(a.focusKey)}" data-ok="${a.focusable ? 1 : 0}" data-title="${esc(title)}"
-      title="${esc(a.where || '')}${a.focusable ? ' · click to open its terminal tab (⌥-click if it opens the wrong one)' : a.focusKey ? ' · click to tell Sheepdog which tab it’s in' : ''}">
-    <div class="band"><span>${a.no ? `<span class="ano" title="Agent ${a.no}: tell Herder “agent ${a.no} …”">${a.no}</span>` : ''}${label}</span>${a.canReply ? `<button class="reply" data-act="reply" data-key="${esc(a.focusKey)}" data-title="${esc(title)}" title="See what it’s asking and answer here">↩ Answer</button>` : ''}<span>${dur(a.since)}</span></div>
+  const pct = a.contextPct != null ? `${a.contextPct}% ctx` : null;
+  const full = fullScreenCards.has(a.focusKey);
+  return `<div class="band-left">
+      <span>${a.no ? `<span class="ano" title="Agent ${a.no}">${a.no}</span>` : ''}${label}</span>
+      <span class="chip host">${esc(a.hostName)}</span>
+      <span class="chip">${kindName(a.kind)}${a.app ? ' app' : ''}</span>
+      ${a.tmux?.session ? `<span class="chip mono" title="tmux session">${esc(a.tmux.session)}</span>` : ''}
+      ${a.repo ? `<span class="repo">${esc(a.repo)}${a.branch ? `:${esc(a.branch)}` : ''}</span>` : ''}
+      ${tok ? `<span class="tok-meta">${tok} tokens${pct ? ` (${pct})` : ''}</span>` : ''}
+    </div>
+    <div class="band-right">
+      ${a.screen ? `<button class="band-btn" data-act="card-full" data-key="${esc(a.focusKey)}" title="Toggle between compact question view and full terminal output">${full ? 'Compact view' : 'Full terminal'}</button>` : ''}
+      <span>${dur(a.since)}</span>
+    </div>`;
+}
+
+function cardInfoHtml(a) {
+  const title = a.title || a.prompt || `${kindName(a.kind)} in ${a.repo || '?'}`;
+  return `<div class="title">${ticketHtml(a.ticket)}<span class="card-title-text">${esc(title)}</span>${a.where ? `<span class="card-where mono">${esc(a.where)}</span>` : ''}</div>
+    ${a.prompt && a.prompt !== title ? `<div class="prompt"><span class="prompt-lbl">Last prompt:</span> ${esc(a.prompt)}</div>` : ''}`;
+}
+
+function cardReplyHtml(a) {
+  const title = a.title || a.prompt || `${kindName(a.kind)} in ${a.repo || '?'}`;
+  if (!a.canReply) {
+    return `<div class="card-noreply">Direct terminal relay is unavailable for this process (no active tmux session or terminal tab attached).</div>`;
+  }
+  const draft = cardDrafts.get(a.focusKey) || '';
+  return `<div class="card-keys">
+      <span class="keys-lbl">Quick keys:</span>
+      <button class="btn solid" data-act="card-key" data-key="${esc(a.focusKey)}" data-text="1" title="Send 1">1</button>
+      <button class="btn solid" data-act="card-key" data-key="${esc(a.focusKey)}" data-text="2" title="Send 2">2</button>
+      <button class="btn solid" data-act="card-key" data-key="${esc(a.focusKey)}" data-text="3" title="Send 3">3</button>
+      <span class="sep"></span>
+      <button class="btn solid" data-act="card-key" data-key="${esc(a.focusKey)}" data-press="up" title="Arrow up">↑</button>
+      <button class="btn solid" data-act="card-key" data-key="${esc(a.focusKey)}" data-press="down" title="Arrow down">↓</button>
+      <button class="btn solid" data-act="card-key" data-key="${esc(a.focusKey)}" data-press="enter" title="Press Enter">⏎ Enter</button>
+      <button class="btn solid" data-act="card-key" data-key="${esc(a.focusKey)}" data-press="escape" title="Press Escape (interrupts most agents)">Esc</button>
+      <button class="btn solid" data-act="card-key" data-key="${esc(a.focusKey)}" data-press="shift+tab" title="Shift+Tab (switch mode)">⇧⇥</button>
+    </div>
+    <div class="card-input-row">
+      <textarea class="field card-input" rows="2" data-card-input="${esc(a.focusKey)}" placeholder="Write directly to ${esc(a.ticket || title)}… (Enter to send, Shift+Enter for new line)">${esc(draft)}</textarea>
+      <button class="btn primary big" data-act="card-send" data-key="${esc(a.focusKey)}">Send</button>
+    </div>`;
+}
+
+function cardScreenText(a) {
+  const full = fullScreenCards.has(a.focusKey);
+  return full ? (a.screen || a.question || '') : (a.question || a.screen || '');
+}
+
+function card(a) {
+  const scr = cardScreenText(a);
+  const full = fullScreenCards.has(a.focusKey);
+  return `<div class="card ${a.status}" data-card-key="${esc(a.key)}" data-focus-key="${esc(a.focusKey)}">
+    <div class="band">${cardBandHtml(a)}</div>
     <div class="body">
-      <div class="title">${ticketHtml(a.ticket)}<span>${esc(title)}</span></div>
-      ${a.prompt && a.prompt !== title ? `<div class="prompt">${esc(a.prompt)}</div>` : ''}
-      <div class="meta"><span class="chip host">${esc(a.hostName)}</span><span class="chip">${kindName(a.kind)}${a.app ? ' app' : ''}</span>${a.repo ? `<span class="repo">${esc(a.repo)}</span>` : ''}</div>
-      ${ctx}
+      <div class="card-info">${cardInfoHtml(a)}</div>
+      <pre class="card-screen ${full ? 'full' : ''}" ${scr ? '' : 'hidden'}>${esc(scr)}</pre>
+      <div class="card-reply" data-can-reply="${a.canReply ? 1 : 0}">${cardReplyHtml(a)}</div>
     </div>
   </div>`;
 }
@@ -136,14 +189,67 @@ function renderBoard() {
   const down = S.hosts.filter((h) => h.enabled && h.error && !h.ok);
   let banner = down.length ? `<div class="banner">Can't reach ${down.map((h) => `<b>${esc(h.name)}</b>`).join(', ')}: ${esc(down[0].error)}${fixHtml(down[0].fix)} <a href="#" data-act="settings" data-pane="access">Check access…</a></div>` : '';
   banner += ticketSuggestionHtml('board');
-  if (S.cmuxBlocked) banner += `<div class="banner info">cmux isn’t letting Sheepdog switch tabs yet. <a href="#" data-act="settings" data-pane="access">How to fix…</a></div>`;
   if (!agents.length) {
     board.innerHTML = `${banner}<div class="empty"><div class="pic"><img src="/icon.svg" alt="" width="64" height="64"></div><b>No agents running.</b><div>Start Claude Code, Codex, Gemini CLI or Antigravity (agy)<br>on a watched machine and it will appear here.</div></div>`;
-  } else {
-    const d = S.settings.board.density;
-    const compact = d === 'compact' || (d === 'auto' && agents.length > 10);
-    board.innerHTML = `${banner}<div class="grid ${compact ? 'compact' : ''}">${agents.map(card).join('')}</div>`;
+    alertOn(agents);
+    return;
   }
+  let bannersEl = board.querySelector('#boardBanners');
+  let grid = board.querySelector('.grid');
+  if (!grid || !bannersEl) {
+    board.innerHTML = `<div id="boardBanners">${banner}</div><div class="grid">${agents.map(card).join('')}</div>`;
+    for (const pre of board.querySelectorAll('.card-screen')) pre.scrollTop = pre.scrollHeight;
+    alertOn(agents);
+    return;
+  }
+  if (bannersEl.innerHTML !== banner) bannersEl.innerHTML = banner;
+  const existing = new Map();
+  for (const el of grid.querySelectorAll('.card[data-card-key]')) existing.set(el.dataset.cardKey, el);
+  const liveKeys = new Set(agents.map((a) => a.key));
+  for (const [k, el] of existing) {
+    if (!liveKeys.has(k)) { el.remove(); existing.delete(k); }
+  }
+  agents.forEach((a, idx) => {
+    let el = existing.get(a.key);
+    if (!el) {
+      const tmp = document.createElement('div');
+      tmp.innerHTML = card(a);
+      el = tmp.firstElementChild;
+      grid.insertBefore(el, grid.children[idx] || null);
+      const pre = el.querySelector('.card-screen');
+      if (pre) pre.scrollTop = pre.scrollHeight;
+      return;
+    }
+    el.className = `card ${a.status}`;
+    const bandEl = el.querySelector('.band');
+    const bandHtml = cardBandHtml(a);
+    if (bandEl && bandEl.innerHTML !== bandHtml) bandEl.innerHTML = bandHtml;
+    const infoEl = el.querySelector('.card-info');
+    const infoHtml = cardInfoHtml(a);
+    if (infoEl && infoEl.innerHTML !== infoHtml) infoEl.innerHTML = infoHtml;
+    const pre = el.querySelector('.card-screen');
+    if (pre) {
+      const scr = cardScreenText(a);
+      const full = fullScreenCards.has(a.focusKey);
+      pre.classList.toggle('full', full);
+      pre.hidden = !scr;
+      if (pre.textContent !== scr) {
+        const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 30;
+        pre.textContent = scr;
+        if (atBottom) pre.scrollTop = pre.scrollHeight;
+      }
+    }
+    const replyEl = el.querySelector('.card-reply');
+    const canStr = String(a.canReply ? 1 : 0);
+    if (replyEl && replyEl.dataset.canReply !== canStr) {
+      replyEl.dataset.canReply = canStr;
+      replyEl.innerHTML = cardReplyHtml(a);
+    }
+    // Reorder only if the user isn't currently focused inside this card's input
+    if (grid.children[idx] !== el && !el.contains(document.activeElement)) {
+      grid.insertBefore(el, grid.children[idx] || null);
+    }
+  });
   alertOn(agents);
 }
 
@@ -179,8 +285,29 @@ function alertOn(agents) {
   } else if (al.notify && 'Notification' in window && Notification.permission === 'granted') {
     for (const a of fresh.slice(0, 3)) {
       const n2 = new Notification(`${a.title || 'An agent'} is waiting`, { body: `${a.hostName} · ${kindName(a.kind)}${a.prompt ? ` — ${a.prompt}` : ''}`, tag: a.key });
-      n2.onclick = () => { window.focus(); if (a.focusable) focusAgent(a.focusKey); n2.close(); };
+      n2.onclick = () => { window.focus(); scrollToAgentCard(a.focusKey); n2.close(); };
     }
+  }
+}
+
+function scrollToAgentCard(focusKey) {
+  if (!focusKey) return;
+  closeAll();
+  const el = document.querySelector(`.card[data-focus-key="${CSS.escape(focusKey)}"]`);
+  if (!el) return;
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  const inp = el.querySelector('.card-input');
+  if (inp) inp.focus();
+}
+
+async function sendCardMessage(key, body) {
+  if (!key) return;
+  try {
+    await api('/api/send', { key, ...body });
+    toast('Sent to agent');
+    setTimeout(() => poll(true), 200);
+  } catch (e) {
+    toast(e.message, true);
   }
 }
 
@@ -232,10 +359,7 @@ function renderHerder() {
   const n = waiting.length ? String(waiting.length) : '';
   $('herderCount').textContent = n;
   $('herderFabN').textContent = n;
-  const sig = turnSig();
-  // a new agent waiting opens the panel; closing it keeps it closed until another agent starts waiting
-  if (S.settings.board.herder && waiting.length && !HD.open && !sig.split(',').every((k) => HD.closedFor.split(',').includes(k))) HD.open = true;
-  // a hidden panel loses its scroll position: when it opens again, draw it fresh at the newest message
+  // Herder is collapsed by default; it only opens when the user explicitly toggles it.
   if (HD.open && $('herder').hidden) { HD.html = ''; HD.count = 0; }
   $('herder').hidden = !HD.open;
   $('herderFab').hidden = HD.open;
@@ -1223,20 +1347,45 @@ const actions = {
     try { await api('/api/stats/clear', {}); UI.stats = null; UI.statsAt = 0; toast('Statistics cleared'); } catch (e) { toast(e.message, true); }
   },
   wizard: () => openWizard(),
-  focus: (el, e) => {
-    if (!el.dataset.key) { toast('This agent doesn’t run in a terminal tab', true); return; }
-    // not matched yet (or ⌥-click to correct a wrong match): let the person pick the tab
-    if (el.dataset.ok !== '1' || e?.altKey) { openTabPicker(el.dataset.key, el.dataset.title || ''); return; }
-    focusAgent(el.dataset.key);
+  focus: (el) => {
+    if (el.dataset.key) scrollToAgentCard(el.dataset.key);
   },
-  reply: (el) => openReply(el.dataset.key, el.dataset.title),
+  'card-full': (el) => {
+    const k = el.dataset.key;
+    if (!k) return;
+    if (fullScreenCards.has(k)) fullScreenCards.delete(k);
+    else fullScreenCards.add(k);
+    renderBoard();
+    if (fullScreenCards.has(k)) {
+      api(`/api/screen?key=${encodeURIComponent(k)}&lines=120`).then(({ text }) => {
+        const pre = document.querySelector(`.card[data-focus-key="${CSS.escape(k)}"] .card-screen`);
+        if (pre && text) { pre.textContent = text; pre.scrollTop = pre.scrollHeight; }
+      }).catch(() => {});
+    }
+  },
+  'card-key': (el) => {
+    const k = el.dataset.key;
+    if (!k) return;
+    sendCardMessage(k, el.dataset.text != null ? { text: el.dataset.text, enter: false } : { press: el.dataset.press });
+  },
+  'card-send': (el) => {
+    const k = el.dataset.key;
+    if (!k) return;
+    const inp = document.querySelector(`.card-input[data-card-input="${CSS.escape(k)}"]`);
+    const text = (inp ? inp.value : cardDrafts.get(k) || '').trim();
+    if (!text) return;
+    if (inp) { inp.value = ''; inp.focus(); }
+    cardDrafts.delete(k);
+    sendCardMessage(k, { text });
+  },
+  reply: (el) => scrollToAgentCard(el.dataset.key),
   'herder-toggle': () => { HD.open = $('herder').hidden; HD.closedFor = HD.open ? '' : turnSig(); renderHerder(); if (HD.open) $('herderInput').focus(); },
   'herder-close': () => { HD.open = false; HD.closedFor = turnSig(); renderHerder(); },
   'herder-send': () => herderSend(),
   'herder-reset': async () => { try { HD.state = await api('/api/herder/reset', {}); HD.rev = HD.state.rev; renderHerderLog(); } catch (e) { toast(e.message, true); } },
   'herder-confirm': async (el) => { try { HD.state = await api('/api/herder/confirm', { id: el.dataset.id, ok: el.dataset.ok === '1' }); HD.rev = HD.state.rev; renderHerderLog(); } catch (e) { toast(e.message, true); } },
-  tchip: (el) => (el.dataset.reply === '1' ? openReply(el.dataset.key, el.dataset.title) : focusAgent(el.dataset.key)),
-  'hd-open': (el) => focusAgent(el.dataset.key),
+  tchip: (el) => scrollToAgentCard(el.dataset.key),
+  'hd-open': (el) => scrollToAgentCard(el.dataset.key),
   'herder-prov': (el) => { HK.provider = el.dataset.p; renderSettings(); },
   'herder-key': async () => {
     const provider = HK.provider || cfg.herder.provider;
@@ -1497,6 +1646,7 @@ document.addEventListener('change', (e) => {
 });
 document.addEventListener('input', (e) => {
   const el = e.target;
+  if (el.dataset?.cardInput) { cardDrafts.set(el.dataset.cardInput, el.value); return; }
   if (el.id === 'newHost') UI.newHost = el.value;
   const kind = el.dataset.search;
   if (!kind) return;
@@ -1512,6 +1662,11 @@ document.addEventListener('focusin', (e) => {
 document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key === ',') { e.preventDefault(); openSettings(); }
   if (e.key === 'Escape' && $('wizardScrim').hidden) closeAll();
+  if (e.key === 'Enter' && !e.shiftKey && e.target.dataset?.cardInput) {
+    e.preventDefault();
+    actions['card-send']({ dataset: { key: e.target.dataset.cardInput } });
+    return;
+  }
   if (e.key === 'Enter' && !e.shiftKey && e.target.id === 'herderInput') { e.preventDefault(); herderSend(); return; }
   if (e.key === 'Enter' && e.target.tagName === 'INPUT') {
     const map = { ghToken: 'gh-token', ghRepo: 'gh-repo-add', slToken: 'sl-token', newHost: 'host-add', wzHost: 'wz-host-add', ghBranches: 'gh-branches', cmuxPw: 'cmux-pw', replyInput: 'reply-send', herderKey: 'herder-key', herderBase: 'herder-key' };
