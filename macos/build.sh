@@ -18,7 +18,9 @@ APP="$OUT/Sheepdog.app"
 VERSION="${VERSION:-$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$ROOT/package.json" | head -1)}"
 # Sparkle compares CFBundleVersion, so it is the version itself (not a timestamp)
 BUILD_NUM="$VERSION"
-FEED_URL="${FEED_URL:-https://github.com/Baezik/sheepdog/releases/latest/download/appcast.xml}"
+# Local hoi-branch build: disable upstream GitHub release auto-updates by default so
+# the installed app always stays on the local hoi-branch build instead of stable releases.
+FEED_URL="${FEED_URL-}"
 SPARKLE_VERSION="2.10.1"
 SPARKLE_SHA256="1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27"
 SPARKLE="$PWD/vendor/sparkle/Sparkle.framework"
@@ -93,3 +95,14 @@ ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
 
 echo "✓ $DMG ($(du -h "$DMG" | cut -f1))"
 echo "✓ $ZIP ($(du -h "$ZIP" | cut -f1))"
+
+if [ "${INSTALL_APP:-1}" = "1" ]; then
+  echo "› Installing local hoi-branch build to /Applications/Sheepdog.app"
+  osascript -e 'quit app "Sheepdog"' >/dev/null 2>&1 || true
+  sleep 1
+  rm -rf /Applications/Sheepdog.app
+  cp -R "$APP" /Applications/Sheepdog.app
+  xattr -dr com.apple.quarantine /Applications/Sheepdog.app >/dev/null 2>&1 || true
+  open /Applications/Sheepdog.app
+  echo "✓ Installed and launched /Applications/Sheepdog.app (hoi-branch)"
+fi

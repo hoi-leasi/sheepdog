@@ -19,7 +19,7 @@
   <string>Sheepdog switches your terminal (cmux or iTerm2) to an agent’s tab when you click it. It only reads tab titles and selects tabs; it never types into or reads your sessions.</string>
   <key>SUFeedURL</key><string>__FEED_URL__</string>
   <key>SUPublicEDKey</key><string>G6IAMdhCLiABMuWtVoIUJ1jmfW+slJgU0NFB96y75LQ=</string>
-  <key>SUEnableAutomaticChecks</key><true/>
+  <key>SUEnableAutomaticChecks</key><false/>
   <key>SUScheduledCheckInterval</key><integer>21600</integer>
   <key>NSAppTransportSecurity</key>
   <dict><key>NSAllowsLocalNetworking</key><true/></dict>
