@@ -162,22 +162,26 @@ const top = (m, n = 8) => [...m.values()].map((o) => ({ name: o.name, work: o.wo
   .filter((o) => o.work || o.tokens).sort((a, b) => b.work - a.work || b.tokens - a.tokens).slice(0, n);
 
 const statsCache = new Map();
-/** Statistics for the last `days` calendar days (1 = today), computed from the history files. */
+/** Statistics for the last `days` calendar days (1 = today, -1 = yesterday only), computed from the history files. */
 export function stats(days = 7, now = Date.now()) {
-  days = [1, 7, 30].includes(days) ? days : 7;
+  days = [-1, 1, 7, 30].includes(days) ? days : 7;
   const hit = statsCache.get(days);
   if (hit && now - hit.at < 30e3) return hit.value;
-  const from = startOfDay(now) - (days - 1) * DAY;
+  const hourly = days === 1 || days === -1;
+  const yesterday = days === -1;
+  // calendar days (not 24h) so daylight saving changes don't shift the range
+  const from = new Date(startOfDay(now)).setDate(new Date(startOfDay(now)).getDate() - (yesterday ? 1 : days - 1));
+  const end = yesterday ? startOfDay(now) : Infinity; // yesterday stops at midnight
   // one extra day so session tokens that started before the range aren't counted again
-  const entries = readDays(from - DAY, now);
+  const entries = readDays(from - DAY, Math.min(end, now));
   const idleAfter = getConfig().idleMinutes * 60;
 
-  const buckets = days === 1 ? 24 : days;
+  const buckets = hourly ? 24 : days;
   const series = Array.from({ length: buckets }, (_, i) => {
-    const at = days === 1 ? from + i * 3600e3 : new Date(from).setDate(new Date(from).getDate() + i);
+    const at = hourly ? from + i * 3600e3 : new Date(from).setDate(new Date(from).getDate() + i);
     return { at, work: 0, wait: 0, tokens: 0 };
   });
-  const bucketOf = (t) => (days === 1 ? Math.floor((t - from) / 3600e3) : Math.round((startOfDay(t) - from) / DAY));
+  const bucketOf = (t) => (hourly ? Math.floor((t - from) / 3600e3) : Math.round((startOfDay(t) - from) / DAY));
   const heat = Array.from({ length: 7 }, () => new Array(24).fill(0)); // [weekday Mon=0][hour] working seconds
   const tickets = new Map(), repos = new Map(), models = new Map();
   const lastTok = new Map();
@@ -186,6 +190,7 @@ export function stats(days = 7, now = Date.now()) {
   const responses = [];
 
   for (const e of entries) {
+    if (e.t >= end) break; // entries are sorted
     const inRange = e.t >= from;
     if (e.e === 's') {
       let working = 0;
@@ -232,7 +237,7 @@ export function stats(days = 7, now = Date.now()) {
   const longest = [...answered].sort((a, b) => b.w - a.w).slice(0, 5)
     .map((r) => ({ at: r.t, wait: r.w, title: r.title, repo: r.repo, ticket: r.ticket, kind: r.kind, host: r.host }));
 
-  const posted = [...prs().values()].filter((p) => p.postedAt >= from);
+  const posted = [...prs().values()].filter((p) => p.postedAt >= from && p.postedAt < end);
   const toReview = posted.filter((p) => p.reviewAt).map((p) => Math.max(0, (p.reviewAt - p.postedAt) / 1000));
   const toApprove = posted.filter((p) => p.approvedAt).map((p) => Math.max(0, (p.approvedAt - p.postedAt) / 1000));
   const yours = posted.filter((p) => p.yours);
@@ -243,7 +248,7 @@ export function stats(days = 7, now = Date.now()) {
   }
 
   const value = {
-    days, from, to: now, first, samples,
+    days, from, to: Math.min(end, now), first, samples,
     work, wait, tokens, agents: agents.size,
     parallel: busySamples ? Math.round((10 * parallelSum) / busySamples) / 10 : 0, peak,
     series, heat,

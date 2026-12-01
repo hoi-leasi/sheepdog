@@ -495,13 +495,13 @@ const tile = (label, value, sub) => `<div class="tile"><div class="tl">${label}<
 
 async function loadStats(force) {
   if (!force && UI.stats?.days === UI.statsDays && Date.now() - UI.statsAt < 60e3) return renderStats();
-  try { UI.stats = await api(`/api/stats?days=${UI.statsDays}`); UI.statsAt = Date.now(); UI.statsErr = ''; }
+  try { UI.stats = await api(`/api/stats?days=${UI.statsDays === -1 ? 'yesterday' : UI.statsDays}`); UI.statsAt = Date.now(); UI.statsErr = ''; }
   catch (e) { UI.statsErr = e.message; }
   renderStats();
 }
 
 function barChart(d) {
-  const today = d.days === 1;
+  const today = d.days === 1 || d.days === -1; // hourly bars
   const max = Math.max(3600, ...d.series.map((b) => b.work));
   const now = Date.now();
   const cols = d.series.map((b, i) => {
@@ -541,9 +541,10 @@ function renderStats() {
   const body = $('statsBody');
   if (UI.statsErr) { body.innerHTML = `<div class="banner">${esc(UI.statsErr)}</div>`; return; }
   if (!d || d.days !== UI.statsDays) { body.innerHTML = '<div class="st-empty"><span class="spin"></span> Counting…</div>'; return; }
-  $('statsRange').textContent = d.first ? `since ${clock(Math.max(d.from, d.first))}` : '';
+  $('statsRange').textContent = d.days === -1 ? new Date(d.from).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'short' })
+    : d.first ? `since ${clock(Math.max(d.from, d.first))}` : '';
   if (!d.samples && !d.prs.posted) {
-    body.innerHTML = `<div class="st-empty"><div class="pic">📊</div><b>Nothing recorded yet${d.days === 1 ? ' today' : ''}.</b>
+    body.innerHTML = `<div class="st-empty"><div class="pic">📊</div><b>${d.days === -1 ? 'Nothing recorded yesterday' : `Nothing recorded yet${d.days === 1 ? ' today' : ''}`}.</b>
       <div>Sheepdog keeps a history of what your agents do while it runs, on this computer only. Check back once they’ve done some work.</div></div>`;
     return;
   }
@@ -555,7 +556,7 @@ function renderStats() {
     ${tile('In parallel', d.parallel ? String(d.parallel) : '—', d.peak ? `agents working at once · peak ${d.peak}` : 'agents working at once')}
     ${tile('Tokens', d.tokens ? fmtTokens(d.tokens) : '—', avgTok)}
   </div>
-  <div class="st-sec"><div class="st-h">Agent time ${d.days === 1 ? 'per hour' : 'per day'}</div>${barChart(d)}</div>`;
+  <div class="st-sec"><div class="st-h">Agent time ${Math.abs(d.days) === 1 ? 'per hour' : 'per day'}</div>${barChart(d)}</div>`;
   if (d.days > 1) html += heatmap(d);
   const work = (x) => hrs(x.work), tok = (x) => (x.tokens ? fmtTokens(x.tokens) : '—');
   html += `<div class="st-cols">
@@ -1550,7 +1551,7 @@ function route_(r) {
   else if (what === 'setup') openWizard();
   else if (what === 'branches') actions.branches();
   else if (what === 'leaderboard') { if ([1, 7, 30].includes(Number(pane))) UI.lbDays = Number(pane); actions.leaderboard(); }
-  else if (what === 'stats') { if ([1, 7, 30].includes(Number(pane))) UI.statsDays = Number(pane); actions.stats(); }
+  else if (what === 'stats') { if ([-1, 1, 7, 30].includes(Number(pane))) UI.statsDays = Number(pane); actions.stats(); }
   else if (what === 'board') closeAll();
   history.replaceState(null, '', location.pathname);
 }

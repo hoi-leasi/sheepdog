@@ -134,7 +134,7 @@ const routes = {
   'POST /api/reset': async () => { await sl.disconnect(); resetConfig(); gh.disconnect(); return publicConfig(); },
 
   // statistics
-  'GET /api/stats': (_, q) => history.stats(Number(q.get('days')) || 7),
+  'GET /api/stats': (_, q) => history.stats(q.get('days') === 'yesterday' ? -1 : Number(q.get('days')) || 7),
   'GET /api/leaderboard': (_, q) => history.leaderboard(Number(q.get('days')) || 7, reviewMe()),
   'POST /api/stats/clear': () => { history.clear(); return { ok: true }; },
 

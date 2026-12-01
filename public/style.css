@@ -214,7 +214,7 @@ select.field { padding-right: 24px; }
 /* ---------------------------------------------------------------- statistics */
 .modal.stats { max-width: 860px; min-width: 0; }
 .modal.stats .modal-head { align-items: center; flex-wrap: wrap; }
-.modal.stats .modal-head .seg { width: 240px; margin-left: auto; }
+.modal.stats .modal-head .seg { width: 320px; margin-left: auto; }
 .modal.stats .modal-head .btn { margin-left: 0; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 8px; }
 .tile { border-radius: 8px; background: rgba(255,255,255,.04); border: 1px solid var(--line); padding: 10px 12px; min-width: 0; }

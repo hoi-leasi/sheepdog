@@ -136,3 +136,20 @@ test('pickup: first 👀 or ✅, once per post, estimates left out', () => {
   const board = h.leaderboard(30, '', now).boards.find((b) => b.key === 'pickup');
   assert.deepEqual(board.rows.map((r) => [r.name, r.value]), [['Carol', 20 * 60]]);
 });
+
+test('yesterday covers only the previous calendar day, hour by hour', () => {
+  h.clear();
+  const y = new Date(T); y.setDate(y.getDate() - 1); // yesterday 10:00
+  const Y = y.getTime();
+  for (let i = 0; i < 5; i++) h.sample(host([agent({ sessionId: 'y1', state: 'working', tokens: 100 + i * 10 })], Y + i * min), Y + i * min);
+  h.sample(host([agent({ sessionId: 'y1', state: 'working', tokens: 200 })], T), T); // today: not yesterday
+  h.recordPr({ url: 'https://github.com/acme/web/pull/9', repo: 'web', number: 9, title: 'Y', author: 'bob', yours: false, postedAt: Y, reviewers: [], approvers: [], reviewAt: null, approvedAt: null, done: false }, {}, Y);
+  const s = h.stats(-1, T + min);
+  assert.equal(s.days, -1);
+  assert.equal(s.work, 5 * 60);
+  assert.equal(s.series.length, 24);
+  assert.equal(s.series[10].work, 5 * 60);
+  assert.equal(s.to, new Date(T).setHours(0, 0, 0, 0), 'ends at midnight');
+  assert.equal(s.prs.posted, 1);
+  assert.equal(h.stats(1, T + min).work, 60, 'today only has its own sample');
+});
