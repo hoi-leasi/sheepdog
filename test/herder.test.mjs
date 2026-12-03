@@ -23,6 +23,7 @@ process.env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${server.address().port}`;
 
 const { updateConfig } = await import('../server/config.mjs');
 const herder = await import('../server/herder.mjs');
+const { questionOf } = await import('../server/terminal.mjs');
 updateConfig((c) => { c.herder.key = ['sk', 'ant', 'test0000000000000000000000'].join('-'); });
 herder.useAgents(() => [
   { id: 'ABC-1', key: 'local:11', agent_no: 1, ticket: 'ABC-1', title: 'Fix login', machine: 'mac', kind: 'claude', state: 'your_turn', minutes_in_state: 3, can_read_chat: false },
@@ -156,6 +157,31 @@ test('gist: the last paragraph that asks something', () => {
   assert.equal(herder.gist(q), 'Should I keep the number change in this ticket, or split it out?');
   assert.equal(herder.gist('Done. Build is green.'), 'Done. Build is green.');
   assert.ok(herder.gist('x'.repeat(500)).length <= 240);
+});
+
+test('questionOf: keeps current turn output when historical user prompt rules appear higher up', () => {
+  const screen = [
+    'Antigravity CLI 1.5.20',
+    '────────────────────────────────────────────────────────────',
+    '> Fix the session display',
+    '',
+    '  I updated the terminal screen handling.',
+    '  Step 1 done.',
+    '  Step 2 done.',
+    '  Step 3 done.',
+    '  Step 4 done.',
+    '  Step 5 done.',
+    '  Step 6 done.',
+    '  Step 7 done.',
+    '  Step 8 done.',
+    '  Step 9 done.',
+    '  Step 10 done.',
+    '  Step 11 done.',
+    '  Step 12 done.',
+  ].join('\n');
+  const q = questionOf(screen, 24);
+  assert.match(q, /I updated the terminal screen handling/);
+  assert.match(q, /Step 12 done/);
 });
 
 test.after(() => server.close());

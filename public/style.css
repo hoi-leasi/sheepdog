@@ -134,6 +134,11 @@ aside.prside { width: 264px; flex-shrink: 0; border-right: 1px solid var(--line)
 .card.turn .lane-select { color: var(--amber-ink); }
 .card.idle { opacity: .82; }
 .card.idle .band { background: rgba(255,255,255,.04); color: var(--text2); }
+.card.collapsed .body { padding: 8px 14px; gap: 0; }
+.card.collapsed .prompt,
+.card.collapsed .card-screen,
+.card.collapsed .card-reply { display: none; }
+.card.collapsed .title { font-size: 13.5px; }
 .body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .card-info { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .title { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-weight: 600; font-size: 14.5px; min-width: 0; }

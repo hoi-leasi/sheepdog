@@ -640,11 +640,13 @@ def agy_rows():
     if not os.path.exists(path):
         return []
     try:
-        con = sqlite3.connect("file:%s?mode=ro" % path, uri=True, timeout=2)
+        con = sqlite3.connect("file:%s?mode=ro" % path, uri=True, timeout=5)
         con.row_factory = sqlite3.Row
         rows = [dict(r) for r in con.execute(
             "select conversation_id, title, preview, status, workspace_uris, last_modified_time, last_user_input_time, "
-            "killed, nesting_depth from conversation_summaries order by last_modified_time desc limit 50")]
+            "killed, nesting_depth from conversation_summaries "
+            "where coalesce(killed, 0) = 0 and coalesce(nesting_depth, 0) = 0 "
+            "order by last_modified_time desc limit 200")]
         con.close()
         return rows
     except sqlite3.Error:
@@ -693,6 +695,16 @@ def agy_prompts():
     return out
 
 
+def agy_has_workspace(row, uri):
+    raw = row.get("workspace_uris") or ""
+    if not raw or not uri:
+        return False
+    try:
+        return uri in json.loads(raw)
+    except ValueError:
+        return f'"{uri}"' in raw
+
+
 def agy_attach(procs):
     rows = [r for r in agy_rows() if not r.get("killed") and not r.get("nesting_depth")]
     prompts = agy_prompts() if procs else {}
@@ -700,12 +712,14 @@ def agy_attach(procs):
     for a in sorted(procs, key=lambda x: -x["started"]):
         open_ids = agy_open_conversations(a["pid"])
         mine = [r for r in rows if r["conversation_id"] in open_ids and r["conversation_id"] not in taken]
-        if not mine:  # fall back to the newest conversation in its folder changed since it started
+        if not mine and not open_ids:  # fall back to the newest conversation in its exact folder changed since it started
             uri = "file://" + (a.get("cwd") or "")
-            mine = [r for r in rows if r["conversation_id"] not in taken and uri in (r.get("workspace_uris") or "")
+            mine = [r for r in rows if r["conversation_id"] not in taken and agy_has_workspace(r, uri)
                     and (sql_ts(r["last_modified_time"]) or 0) >= a["started"] - 10]
         if not mine:
-            a.update(state="waiting", stateSince=a["started"], title=None, prompt=None, lastActivity=None, headless=False)
+            sid = sorted(open_ids)[0] if open_ids else None
+            a.update(sessionId=sid, state="waiting", stateSince=a["started"], title=None,
+                     prompt=clip(prompts.get(sid)) if sid else None, lastActivity=None, headless=False)
             continue
         r = mine[0]
         taken.add(r["conversation_id"])
