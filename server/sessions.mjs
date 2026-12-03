@@ -6,8 +6,8 @@ import { run, log, shellQuote } from './util.mjs';
 export const SESSION_KINDS = ['agy', 'claude', 'codex', 'gemini', 'shell'];
 
 export function normalizeKind(rawKind) {
-  const k = String(rawKind || 'gemini').trim().toLowerCase();
-  return SESSION_KINDS.includes(k) ? k : 'gemini';
+  const k = String(rawKind || 'agy').trim().toLowerCase();
+  return SESSION_KINDS.includes(k) ? k : 'agy';
 }
 
 export function normalizeSessionSlug(rawName) {
@@ -195,7 +195,7 @@ export async function addSession({ name, workspaceId, hostId, kind, prompt } = {
   const cfg = getConfig();
   const ws = resolveWorkspace(workspaceId, cfg);
   const host = resolveTargetHost(hostId, cfg);
-  const sessionKind = normalizeKind(kind || cfg.sessions?.lastKind || 'gemini');
+  const sessionKind = normalizeKind(kind || cfg.sessions?.lastKind || 'agy');
   const sessionName = buildSessionName(name, ws.id, sessionKind);
   const result = await runner(host, {
     sessionName,

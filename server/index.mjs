@@ -116,7 +116,7 @@ function boardState() {
     events: sl.prEvents,
     cmuxBlocked,
     today: c.board.showToday ? history.today(reviewMe(c)) : null,
-    sessions: { lastWorkspace: c.sessions?.lastWorkspace || 'leasi', lastHostId: c.sessions?.lastHostId || '', lastKind: c.sessions?.lastKind || 'gemini', workspaces: listWorkspaces(c) },
+    sessions: { lastWorkspace: c.sessions?.lastWorkspace || 'leasi', lastHostId: c.sessions?.lastHostId || '', lastKind: c.sessions?.lastKind || 'agy', workspaces: listWorkspaces(c) },
     settings: { idleMinutes: c.idleMinutes, alerts: c.alerts, board: { ...c.board, lanes }, ticketLink: c.tickets.link },
     ticketSuggestion: ticketSuggestion(),
   };
