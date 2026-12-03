@@ -148,8 +148,16 @@ def agent_kind(pr):
         return None
     toks = pr["args"].split()
     head = " ".join(toks[:3])
-    # skip the Codex app-server daemon/helpers and macOS desktop apps (argv only, not flags)
-    if "app-server" in head or "code-mode-host" in head or toks[0].startswith("/Applications/"):
+    # skip background daemon/helper processes (Codex app-server/code-mode-host, Claude Chrome native host / MCP server)
+    # and macOS desktop apps
+    if (
+        "app-server" in head
+        or "code-mode-host" in head
+        or "--chrome-native-host" in head
+        or "--claude-in-chrome-mcp" in head
+        or "mcp serve" in head
+        or toks[0].startswith("/Applications/")
+    ):
         return None
     # the program, or the script a node/bun interpreter runs (skipping flags like --max-old-space-size=…,
     # which Gemini CLI adds when it relaunches itself)
