@@ -152,7 +152,8 @@ function cardBandHtml(a) {
   const lanes = lanesOf();
   const curLane = a.lane || lanes.at(-1) || 'misc';
   return `<div class="band-left">
-      <span>${a.no ? `<span class="ano" title="Agent ${a.no}">${a.no}</span>` : ''}${label}</span>
+      <span class="band-chevron" aria-hidden="true">${collapsed ? '▸' : '▾'}</span>
+      <span class="band-status">${a.no ? `<span class="ano" title="Agent ${a.no}">${a.no}</span>` : ''}${label}</span>
       <span class="chip host">${esc(a.hostName)}</span>
       <span class="chip">${kindName(a.kind)}${a.app ? ' app' : ''}</span>
       ${a.tmux?.session ? `<button class="chip mono chip-btn" data-act="copy-tmux" data-session="${esc(a.tmux.session)}" title="Click to copy tmux attach command">${esc(a.tmux.session)}</button>` : ''}
@@ -160,14 +161,13 @@ function cardBandHtml(a) {
       ${tok ? `<span class="tok-meta">${tok} tokens${pct ? ` (${pct})` : ''}</span>` : ''}
     </div>
     <div class="band-right">
-      <label class="lane-select-wrap" title="Move session to lane">
+      <label class="lane-select-wrap" data-stop title="Move session to lane">
         <span class="lane-select-lbl">Lane</span>
         <select class="lane-select" data-card-lane="${esc(a.key)}" aria-label="Session lane">
           ${lanes.map((l) => `<option value="${esc(l)}" ${normLane(curLane) === normLane(l) ? 'selected' : ''}>${esc(laneLabel(l))}</option>`).join('')}
         </select>
       </label>
       ${!collapsed && hasScreen ? `<button class="band-btn" data-act="card-full" data-key="${esc(k)}" title="Toggle between compact question view and full terminal output">${full ? 'Compact view' : 'Full terminal'}</button>` : ''}
-      <button class="band-btn" data-act="card-collapse" data-key="${esc(k)}" aria-expanded="${!collapsed}" title="${collapsed ? 'Expand session' : 'Collapse session'}">${collapsed ? '▸ Expand' : '▾ Collapse'}</button>
       <span>${dur(a.since)}</span>
     </div>`;
 }
@@ -247,7 +247,7 @@ function card(a) {
   const full = fullScreenCards.has(k);
   const collapsed = collapsedCards.has(k);
   return `<div class="card ${a.status}${collapsed ? ' collapsed' : ''}" data-card-key="${esc(a.key)}" data-focus-key="${esc(k)}" data-lane="${esc(a.lane || '')}">
-    <div class="band" draggable="true" data-drag-key="${esc(a.key)}">${cardBandHtml(a)}</div>
+    <div class="band" draggable="true" data-drag-key="${esc(a.key)}" data-act="card-collapse" data-key="${esc(k)}" role="button" aria-expanded="${!collapsed}" title="${collapsed ? 'Click to expand session' : 'Click to collapse session'}">${cardBandHtml(a)}</div>
     <div class="body">
       <div class="card-info">${cardInfoHtml(a)}</div>
       <pre class="card-screen ${full ? 'full' : ''}" ${scr ? '' : 'hidden'}>${esc(scr)}</pre>
@@ -385,7 +385,14 @@ function renderBoard() {
     const scr = cardScreenText(a);
     const bandEl = el.querySelector('.band');
     const bandHtml = cardBandHtml(a);
-    if (bandEl && bandEl.innerHTML !== bandHtml && !bandEl.contains(document.activeElement)) bandEl.innerHTML = bandHtml;
+    if (bandEl) {
+      bandEl.dataset.key = k;
+      bandEl.setAttribute('aria-expanded', String(!collapsed));
+      bandEl.title = collapsed ? 'Click to expand session' : 'Click to collapse session';
+      if (bandEl.innerHTML !== bandHtml && !(document.activeElement && document.activeElement !== bandEl && bandEl.contains(document.activeElement))) {
+        bandEl.innerHTML = bandHtml;
+      }
+    }
     const infoEl = el.querySelector('.card-info');
     const infoHtml = cardInfoHtml(a);
     if (infoEl && infoEl.innerHTML !== infoHtml) infoEl.innerHTML = infoHtml;
@@ -1707,7 +1714,8 @@ const actions = {
       }).catch(() => {});
     }
   },
-  'card-collapse': (el) => {
+  'card-collapse': (el, e) => {
+    if (e?.target && e.target !== el && e.target.closest('button, select, label, a, input')) return;
     const k = el.dataset.key;
     if (!k) return;
     if (collapsedCards.has(k)) collapsedCards.delete(k);
