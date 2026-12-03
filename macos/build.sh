@@ -97,12 +97,53 @@ echo "✓ $DMG ($(du -h "$DMG" | cut -f1))"
 echo "✓ $ZIP ($(du -h "$ZIP" | cut -f1))"
 
 if [ "${INSTALL_APP:-1}" = "1" ]; then
-  echo "› Installing local hoi-branch build to /Applications/Sheepdog.app"
+  echo "› Installing local build to /Applications/Sheepdog.app"
   osascript -e 'quit app "Sheepdog"' >/dev/null 2>&1 || true
-  sleep 1
+  for _ in $(seq 1 25); do
+    pgrep -x Sheepdog >/dev/null 2>&1 || break
+    sleep 0.2
+  done
+  if pgrep -x Sheepdog >/dev/null 2>&1; then
+    pkill -x Sheepdog >/dev/null 2>&1 || true
+    for _ in $(seq 1 10); do
+      pgrep -x Sheepdog >/dev/null 2>&1 || break
+      sleep 0.2
+    done
+  fi
+  if pgrep -x Sheepdog >/dev/null 2>&1; then
+    pkill -9 -x Sheepdog >/dev/null 2>&1 || true
+    sleep 0.5
+  fi
+  pkill -f '/Applications/Sheepdog.app/Contents/Resources/runtime/node' >/dev/null 2>&1 || true
+
   rm -rf /Applications/Sheepdog.app
-  cp -R "$APP" /Applications/Sheepdog.app
+  ditto "$APP" /Applications/Sheepdog.app
   xattr -dr com.apple.quarantine /Applications/Sheepdog.app >/dev/null 2>&1 || true
-  open /Applications/Sheepdog.app
-  echo "✓ Installed and launched /Applications/Sheepdog.app (hoi-branch)"
+  LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+  [ -x "$LSREGISTER" ] && "$LSREGISTER" -f /Applications/Sheepdog.app >/dev/null 2>&1 || true
+
+  open -n /Applications/Sheepdog.app
+  launched=0
+  for _ in $(seq 1 25); do
+    if pgrep -x Sheepdog >/dev/null 2>&1; then
+      launched=1
+      break
+    fi
+    sleep 0.2
+  done
+  if [ "$launched" -ne 1 ]; then
+    open -n -a /Applications/Sheepdog.app || true
+    for _ in $(seq 1 15); do
+      if pgrep -x Sheepdog >/dev/null 2>&1; then
+        launched=1
+        break
+      fi
+      sleep 0.2
+    done
+  fi
+  if [ "$launched" -ne 1 ]; then
+    echo "✗ Installed /Applications/Sheepdog.app, but failed to relaunch Sheepdog" >&2
+    exit 1
+  fi
+  echo "✓ Installed and launched /Applications/Sheepdog.app"
 fi
