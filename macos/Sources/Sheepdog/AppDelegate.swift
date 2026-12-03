@@ -196,6 +196,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         appItem.submenu = appMenu
         main.addItem(appItem)
 
+        let fileItem = NSMenuItem()
+        let fileMenu = NSMenu(title: "File")
+        fileMenu.addItem(withTitle: "New Session…", action: #selector(newSession), keyEquivalent: "n").target = self
+        fileItem.submenu = fileMenu
+        main.addItem(fileItem)
+
         let editItem = NSMenuItem()
         let edit = NSMenu(title: "Edit")
         edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
@@ -219,5 +225,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     @objc private func openSettings() { board.show(route: "settings") }
+    @objc private func newSession() { board.show(route: "new-session") }
     @objc private func checkForUpdates() { updater.checkForUpdates() }
 }

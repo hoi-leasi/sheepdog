@@ -52,8 +52,8 @@ struct Agent {
     static func list(from state: [String: Any]) -> [Agent] {
         let settings = state["settings"] as? [String: Any]
         let board = settings?["board"] as? [String: Any]
-        let showIdle = board?["showIdle"] as? Bool ?? false
-        let showNoRelay = board?["showNoRelay"] as? Bool ?? false
+        let showIdle = board?["showIdle"] as? Bool ?? true
+        let showNoRelay = board?["showNoRelay"] as? Bool ?? true
         let idleAfter = ((settings?["idleMinutes"] as? Double) ?? 30) * 60
         var out: [Agent] = []
         for h in state["hosts"] as? [[String: Any]] ?? [] {

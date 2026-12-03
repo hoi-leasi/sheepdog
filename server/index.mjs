@@ -156,7 +156,12 @@ const routes = {
   'POST /api/lanes/reorder': (b) => ({ lanes: reorderLanes(b.lanes) }),
   'POST /api/lanes/move': (b) => moveAgentLane(b, b.lane, { by: b.by === 'agent' ? 'agent' : 'user' }),
   'POST /api/lane': (b) => moveAgentLane(b, b.lane, { by: b.by || 'agent' }),
-  'POST /api/sessions/add': async (b) => { const res = await addSession({ name: b.name, workspaceId: b.workspaceId, hostId: b.hostId }); refreshHosts(); return res; },
+  'POST /api/sessions/add': async (b) => {
+    const res = await addSession({ name: b.name, workspaceId: b.workspaceId, hostId: b.hostId });
+    refreshHosts();
+    for (const ms of [1500, 3500, 6000]) setTimeout(refreshHosts, ms).unref?.();
+    return res;
+  },
 
   // statistics
   'GET /api/stats': (_, q) => history.stats(q.get('days') === 'yesterday' ? -1 : Number(q.get('days')) || 7),

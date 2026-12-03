@@ -16,15 +16,15 @@ test('defaults are generic', () => {
   assert.deepEqual(c.github.repos, []);
   assert.equal(c.slack.channelId, '');
   assert.equal(c.hosts.length, 1);
-  assert.equal(c.board.showIdle, false);
-  assert.equal(c.board.showNoRelay, false);
+  assert.equal(c.board.showIdle, true);
+  assert.equal(c.board.showNoRelay, true);
 });
 
 test('patch validates keys and values', () => {
-  cfg.patchConfig({ 'alerts.sound': 'Ding', idleMinutes: 15, 'tickets.pattern': 'ABC-\\d+', 'board.showIdle': true, 'board.showNoRelay': true });
+  cfg.patchConfig({ 'alerts.sound': 'Ding', idleMinutes: 15, 'tickets.pattern': 'ABC-\\d+', 'board.showIdle': false, 'board.showNoRelay': false });
   assert.equal(cfg.getConfig().alerts.sound, 'Ding');
-  assert.equal(cfg.getConfig().board.showIdle, true);
-  assert.equal(cfg.getConfig().board.showNoRelay, true);
+  assert.equal(cfg.getConfig().board.showIdle, false);
+  assert.equal(cfg.getConfig().board.showNoRelay, false);
   assert.throws(() => cfg.patchConfig({ 'board.showIdle': 'yes' }), /Invalid/);
   assert.throws(() => cfg.patchConfig({ 'board.showNoRelay': 'yes' }), /Invalid/);
   assert.throws(() => cfg.patchConfig({ 'github.token': 'x' }), /cannot be changed/);

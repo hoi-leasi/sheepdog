@@ -109,11 +109,11 @@ function agentsOf(s) {
 }
 
 function showIdleOf(s = S) {
-  return !!(s?.settings?.board?.showIdle ?? cfg?.board?.showIdle ?? false);
+  return !!(s?.settings?.board?.showIdle ?? cfg?.board?.showIdle ?? true);
 }
 
 function showNoRelayOf(s = S) {
-  return !!(s?.settings?.board?.showNoRelay ?? cfg?.board?.showNoRelay ?? false);
+  return !!(s?.settings?.board?.showNoRelay ?? cfg?.board?.showNoRelay ?? true);
 }
 
 function boardAgentsOf(s = S) {
@@ -1615,9 +1615,11 @@ const actions = {
       if (S?.sessions) { S.sessions.lastWorkspace = workspaceId; S.sessions.lastHostId = res.hostId || hostId; }
       if (cfg?.sessions) { cfg.sessions.lastWorkspace = workspaceId; cfg.sessions.lastHostId = res.hostId || hostId; }
       UI.addSessionBusy = false;
+      if (UI.lane !== 'all' && UI.lane !== 'misc') UI.lane = 'all';
       closeAll();
       toast(`Started ${res.sessionName}`);
       poll(true);
+      for (const ms of [1500, 3500, 6000]) setTimeout(() => poll(true), ms);
     } catch (e) {
       UI.addSessionBusy = false;
       UI.addSessionErr = e.message;
@@ -2097,6 +2099,11 @@ document.addEventListener('focusin', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key === ',') { e.preventDefault(); openSettings(); }
+  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') {
+    e.preventDefault();
+    actions['session-add-open']();
+    return;
+  }
   if (e.key === 'Escape' && UI.addingLane) { actions['lane-add-cancel'](); return; }
   if (e.key === 'Escape' && $('wizardScrim').hidden) closeAll();
   if (e.key === 'Enter' && !e.shiftKey && e.target.dataset?.cardInput) {
@@ -2227,6 +2234,7 @@ function route_(r) {
   else if (what === 'branches') actions.branches();
   else if (what === 'leaderboard') { if ([1, 7, 30].includes(Number(pane))) UI.lbDays = Number(pane); actions.leaderboard(); }
   else if (what === 'stats') { if ([-1, 1, 7, 30].includes(Number(pane))) UI.statsDays = Number(pane); actions.stats(); }
+  else if (what === 'new-session') actions['session-add-open']();
   else if (what === 'board') closeAll();
   history.replaceState(null, '', location.pathname);
 }
