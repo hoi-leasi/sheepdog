@@ -1549,8 +1549,8 @@ function rememberedHostId() {
   return (hosts.find((h) => h.type === 'ssh') || hosts[0])?.id || '';
 }
 function rememberedKind() {
-  const saved = UI.addSessionKind || S?.sessions?.lastKind || cfg?.sessions?.lastKind || 'agy';
-  return ['agy', 'claude', 'codex', 'gemini', 'shell'].includes(saved) ? saved : 'agy';
+  const saved = UI.addSessionKind || S?.sessions?.lastKind || cfg?.sessions?.lastKind || 'gemini';
+  return ['agy', 'claude', 'codex', 'gemini', 'shell'].includes(saved) ? saved : 'gemini';
 }
 function previewSessionName(raw, wsId, kind = 'agy') {
   const k = ['agy', 'claude', 'codex', 'gemini', 'shell'].includes(kind) ? kind : 'agy';

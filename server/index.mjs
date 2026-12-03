@@ -116,7 +116,7 @@ function boardState() {
     events: sl.prEvents,
     cmuxBlocked,
     today: c.board.showToday ? history.today(reviewMe(c)) : null,
-    sessions: { lastWorkspace: c.sessions?.lastWorkspace || 'leasi', lastHostId: c.sessions?.lastHostId || '', lastKind: c.sessions?.lastKind || 'agy', workspaces: listWorkspaces(c) },
+    sessions: { lastWorkspace: c.sessions?.lastWorkspace || 'leasi', lastHostId: c.sessions?.lastHostId || '', lastKind: c.sessions?.lastKind || 'gemini', workspaces: listWorkspaces(c) },
     settings: { idleMinutes: c.idleMinutes, alerts: c.alerts, board: { ...c.board, lanes }, ticketLink: c.tickets.link },
     ticketSuggestion: ticketSuggestion(),
   };
@@ -165,14 +165,15 @@ const routes = {
   'POST /api/sessions/manage': async (b) => {
     if (!/^[\w.-]+:\d+$/.test(b.key || '')) throw new Error('Invalid session key');
     const res = await manageSession({ key: b.key, killOld: b.killOld !== false });
-    refreshHosts();
-    for (const ms of [1000, 2500, 5000]) setTimeout(refreshHosts, ms).unref?.();
+    await new Promise((r) => setTimeout(r, 800));
+    await refreshHosts();
+    for (const ms of [1200, 3000, 5000]) setTimeout(refreshHosts, ms).unref?.();
     return res;
   },
   'POST /api/sessions/kill': async (b) => {
     if (!/^[\w.-]+:\d+$/.test(b.key || '')) throw new Error('Invalid session key');
     const res = await killSession({ key: b.key });
-    refreshHosts();
+    await refreshHosts();
     for (const ms of [800, 2000]) setTimeout(refreshHosts, ms).unref?.();
     return res;
   },

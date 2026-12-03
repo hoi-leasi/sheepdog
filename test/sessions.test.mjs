@@ -54,10 +54,10 @@ test('addSession spawns via runner and remembers last workspace and host', async
 
   const res = await sessions.addSession({ name: 'Test Feature', workspaceId: 'sheepdog' }, { runner });
   assert.equal(res.ok, true);
-  assert.equal(res.sessionName, 'agy/sheepdog-test-feature');
+  assert.equal(res.sessionName, 'gemini/sheepdog-test-feature');
   assert.equal(res.workspace.path, '/data/sheepdog/');
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].sessionName, 'agy/sheepdog-test-feature');
+  assert.equal(calls[0].sessionName, 'gemini/sheepdog-test-feature');
   assert.equal(calls[0].workspacePath, '/data/sheepdog/');
 
   assert.equal(cfg.getConfig().sessions.lastWorkspace, 'sheepdog');

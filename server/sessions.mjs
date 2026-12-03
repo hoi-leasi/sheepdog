@@ -6,8 +6,8 @@ import { run, log, shellQuote } from './util.mjs';
 export const SESSION_KINDS = ['agy', 'claude', 'codex', 'gemini', 'shell'];
 
 export function normalizeKind(rawKind) {
-  const k = String(rawKind || 'agy').trim().toLowerCase();
-  return SESSION_KINDS.includes(k) ? k : 'agy';
+  const k = String(rawKind || 'gemini').trim().toLowerCase();
+  return SESSION_KINDS.includes(k) ? k : 'gemini';
 }
 
 export function normalizeSessionSlug(rawName) {
@@ -123,7 +123,11 @@ else:
         else:
             args = [shlex.quote(prompt)]
     launch = f"{prog} {' '.join(args)}".strip()
-    inner = f'export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"; {launch}; exec {shlex.quote(shell)}'
+    if resume_id:
+        # If resuming fails immediately (e.g. empty/unwritten session), fall back to a fresh interactive session
+        inner = f'export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"; {launch} || {prog}; exec {shlex.quote(shell)}'
+    else:
+        inner = f'export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"; {launch}; exec {shlex.quote(shell)}'
 
 cmd = f"{shlex.quote(shell)} -lic {shlex.quote(inner)}"
 res = subprocess.run(
@@ -191,7 +195,7 @@ export async function addSession({ name, workspaceId, hostId, kind, prompt } = {
   const cfg = getConfig();
   const ws = resolveWorkspace(workspaceId, cfg);
   const host = resolveTargetHost(hostId, cfg);
-  const sessionKind = normalizeKind(kind || cfg.sessions?.lastKind || 'agy');
+  const sessionKind = normalizeKind(kind || cfg.sessions?.lastKind || 'gemini');
   const sessionName = buildSessionName(name, ws.id, sessionKind);
   const result = await runner(host, {
     sessionName,

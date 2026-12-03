@@ -54,7 +54,7 @@ export const DEFAULTS = {
   sessions: {
     lastWorkspace: 'leasi',
     lastHostId: '',
-    lastKind: 'agy',
+    lastKind: 'gemini',
     workspaces: [
       { id: 'leasi', label: 'leasi', path: '/data/leasi/' },
       { id: 'sheepdog', label: 'sheepdog', path: '/data/sheepdog/' },
