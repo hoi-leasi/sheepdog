@@ -51,6 +51,14 @@ export const DEFAULTS = {
     lookbackDays: 14,
   },
   terminal: { cmuxPassword: '' },
+  sessions: {
+    lastWorkspace: 'leasi',
+    lastHostId: '',
+    workspaces: [
+      { id: 'leasi', label: 'leasi', path: '/data/leasi/' },
+      { id: 'sheepdog', label: 'sheepdog', path: '/data/sheepdog/' },
+    ],
+  },
   // Herder, the orchestrator chat: your own model and key; confirmSends = messages it writes to agents wait for your OK
   // provider: anthropic (Anthropic API key) | openai (any OpenAI-compatible endpoint: LiteLLM, OpenRouter, Ollama, OpenAI)
   herder: { provider: 'anthropic', baseUrl: '', wire: 'responses', key: '', model: 'claude-opus-5-5', confirmSends: false }, // wire: responses | chat (OpenAI-compatible only)
@@ -123,6 +131,7 @@ const EDITABLE = {
   'github.branches': 'strings', 'github.clientId': 'string',
   'slack.channelId': 'string', 'slack.channelName': 'string', 'slack.reviewing': 'emojis', 'slack.approved': 'emojis',
   'slack.lookbackDays': 'number', 'slack.userId': 'string',
+  'sessions.lastWorkspace': 'string', 'sessions.lastHostId': 'string',
 };
 
 function check(type, v, key) {

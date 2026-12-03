@@ -14,6 +14,7 @@
   <button class="btn" data-act="stats" title="Statistics: agent time, response times, tokens, PR reviews">📊 Stats</button>
   <button class="btn" data-act="leaderboard" title="How your team ranks on PRs and reviews">🏆 Leaderboards</button>
   <button class="btn" data-act="herder-toggle" id="herderBtn" title="Herder: agents waiting for you, and a chat about your agents">&gt;☰ Herder<span class="hb" id="herderCount"></span></button>
+  <button class="btn primary" data-act="session-add-open" title="Start a new Gemini (agy) tmux session">+ Add session</button>
   <div class="spacer"></div>
   <div class="hosts" id="hosts"></div>
 </header>
@@ -88,6 +89,12 @@
 </div>
 <button class="herder-fab" id="herderFab" data-act="herder-toggle" title="Herder" hidden><span class="fab-ico"><img src="/icon.svg" alt=""></span><span>Herder</span><span class="fab-n" id="herderFabN"></span></button>
 <div class="tip" id="tip" hidden></div>
+<div class="scrim" id="addSessionScrim" hidden>
+  <div class="modal add-session">
+    <div class="modal-head"><b>Add session</b><button class="btn" data-act="close">✕</button></div>
+    <div class="add-session-body" id="addSessionBody"></div>
+  </div>
+</div>
 <div class="scrim" id="settingsScrim" hidden><div class="prefs" id="prefs"></div></div>
 <div class="scrim" id="wizardScrim" hidden><div class="wizard" id="wizard"></div></div>
 <div class="toast" id="toast"></div>
