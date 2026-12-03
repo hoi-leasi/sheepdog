@@ -51,6 +51,8 @@ struct Agent {
 
     static func list(from state: [String: Any]) -> [Agent] {
         let settings = state["settings"] as? [String: Any]
+        let board = settings?["board"] as? [String: Any]
+        let showIdle = board?["showIdle"] as? Bool ?? false
         let idleAfter = ((settings?["idleMinutes"] as? Double) ?? 30) * 60
         var out: [Agent] = []
         for h in state["hosts"] as? [[String: Any]] ?? [] {
@@ -64,6 +66,7 @@ struct Agent {
                 let waited = max(0, now - since)
                 let working = (a["state"] as? String) == "working"
                 let status: Status = working ? .working : (waited >= idleAfter ? .idle : .turn)
+                if status == .idle && !showIdle { continue }
                 let pid = (a["pid"] as? Int).map(String.init) ?? ""
                 let sid = a["sessionId"] as? String ?? pid
                 let kind = ["codex": "Codex", "gemini": "Gemini", "agy": "Antigravity"][(a["kind"] as? String) ?? ""] ?? "Claude"
