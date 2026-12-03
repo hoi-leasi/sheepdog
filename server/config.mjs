@@ -25,7 +25,7 @@ export const DEFAULTS = {
     prNudgeHours: 4, // a teammate's PR has had no reviewer this long (0 = off)
     prRequested: true, // someone asked you to review (GitHub review source)
   },
-  board: { density: 'comfortable', showPrs: true, showToday: true, herder: false },
+  board: { density: 'comfortable', showPrs: true, showToday: true, herder: false, lanes: ['planning', 'implementing', 'review', 'misc'] },
   // where the PR review sidebar comes from: auto = the Slack channel if one is set up, else GitHub (when repos are picked)
   reviews: { source: 'auto' }, // auto | slack | github
   tickets: { pattern: '\\b[A-Z][A-Z0-9]{1,9}-\\d+\\b', link: '', suggestDismissed: false },
@@ -118,7 +118,7 @@ const EDITABLE = {
   'alerts.alertAfterSeconds': 'number', 'alerts.quietHours.enabled': 'boolean',
   'alerts.quietHours.start': 'time', 'alerts.quietHours.end': 'time',
   'alerts.prReview': 'boolean', 'alerts.prApproved': 'boolean', 'alerts.prNudgeHours': 'number', 'alerts.prRequested': 'boolean', 'reviews.source': ['auto', 'slack', 'github'], 'herder.model': 'string', 'herder.confirmSends': 'boolean', 'board.herder': 'boolean',
-  'board.density': ['auto', 'comfortable', 'compact'], 'board.showPrs': 'boolean', 'board.showToday': 'boolean',
+  'board.density': ['auto', 'comfortable', 'compact'], 'board.showPrs': 'boolean', 'board.showToday': 'boolean', 'board.lanes': 'lanes',
   'tickets.pattern': 'regex', 'tickets.link': 'string', 'tickets.suggestDismissed': 'boolean',
   'github.branches': 'strings', 'github.clientId': 'string',
   'slack.channelId': 'string', 'slack.channelName': 'string', 'slack.reviewing': 'emojis', 'slack.approved': 'emojis',
@@ -140,6 +140,19 @@ function check(type, v, key) {
     }
     case 'regex': try { new RegExp(v); return v; } catch { return bad(); }
     case 'strings': return Array.isArray(v) && v.length <= 10 && v.every((s) => typeof s === 'string' && /^[\w./-]{1,100}$/.test(s.trim())) ? v.map((s) => s.trim()) : bad();
+    case 'lanes': {
+      if (!Array.isArray(v)) return bad();
+      const out = [];
+      const seen = new Set();
+      for (const item of v) {
+        if (typeof item !== 'string') return bad();
+        const t = item.trim();
+        const low = t.toLowerCase();
+        if (!t || t.length > 40 || low === 'all' || !/^[\p{L}\p{N} _./-]+$/u.test(t)) return bad();
+        if (!seen.has(low)) { seen.add(low); out.push(t); }
+      }
+      return out.length >= 1 && out.length <= 20 ? out : bad();
+    }
     default: return bad();
   }
 }
