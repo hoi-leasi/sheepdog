@@ -15,6 +15,7 @@ import * as sl from './slack.mjs';
 import * as history from './history.mjs';
 import { suggest as suggestTickets } from './tickets.mjs';
 import { getLanes, addLane, removeLane, resolveAgentLane, moveAgentLane } from './lanes.mjs';
+import { addSession, listWorkspaces } from './sessions.mjs';
 import { DEFAULTS } from './config.mjs';
 import { log, loop, run } from './util.mjs';
 
@@ -115,6 +116,7 @@ function boardState() {
     events: sl.prEvents,
     cmuxBlocked,
     today: c.board.showToday ? history.today(reviewMe(c)) : null,
+    sessions: { lastWorkspace: c.sessions?.lastWorkspace || 'leasi', lastHostId: c.sessions?.lastHostId || '', workspaces: listWorkspaces(c) },
     settings: { idleMinutes: c.idleMinutes, alerts: c.alerts, board: { ...c.board, lanes }, ticketLink: c.tickets.link },
     ticketSuggestion: ticketSuggestion(),
   };
@@ -153,6 +155,7 @@ const routes = {
   'POST /api/lanes/remove': (b) => ({ lanes: removeLane(b.name ?? b.lane) }),
   'POST /api/lanes/move': (b) => moveAgentLane(b, b.lane, { by: b.by === 'agent' ? 'agent' : 'user' }),
   'POST /api/lane': (b) => moveAgentLane(b, b.lane, { by: b.by || 'agent' }),
+  'POST /api/sessions/add': async (b) => { const res = await addSession({ name: b.name, workspaceId: b.workspaceId, hostId: b.hostId }); refreshHosts(); return res; },
 
   // statistics
   'GET /api/stats': (_, q) => history.stats(q.get('days') === 'yesterday' ? -1 : Number(q.get('days')) || 7),

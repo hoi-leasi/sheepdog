@@ -54,7 +54,7 @@ function clock(ms) {
 // ---------------------------------------------------------------- app state
 let S = null;            // /api/state
 let cfg = null;          // /api/config (secrets redacted)
-const UI = { prFilter: 'all', lane: 'all', addingLane: false, newLane: '', pane: 'pastures', hostTest: {}, sshHosts: null, newHost: '', statsDays: 7, stats: null, statsAt: 0, statsErr: '', lbDays: 7, lb: null, lbAt: 0, lbErr: '' };
+const UI = { prFilter: 'all', lane: 'all', addingLane: false, newLane: '', addSessionName: '', addSessionWs: '', addSessionHost: '', addSessionBusy: false, addSessionErr: '', pane: 'pastures', hostTest: {}, sshHosts: null, newHost: '', statsDays: 7, stats: null, statsAt: 0, statsErr: '', lbDays: 7, lb: null, lbAt: 0, lbErr: '' };
 const normLane = (l) => String(l || '').trim().toLowerCase();
 const laneLabel = (l) => { const s = String(l || '').trim(); return s && s === s.toLowerCase() ? s[0].toUpperCase() + s.slice(1) : s; };
 const lanesOf = (s = S) => s?.lanes || s?.settings?.board?.lanes || cfg?.board?.lanes || ['planning', 'implementing', 'review', 'misc'];
@@ -1475,7 +1475,62 @@ function rerender() {
     if (keep && $(keep.id)) { const el = $(keep.id); el.value = keep.v; el.focus(); }
   }
 }
-function closeAll() { for (const id of ['branchesScrim', 'statsScrim', 'lbScrim', 'tabScrim', 'replyScrim', 'settingsScrim', 'wizardScrim']) $(id).hidden = true; $('tip').hidden = true; }
+function sessionWorkspaces() {
+  return S?.sessions?.workspaces || cfg?.sessions?.workspaces || [
+    { id: 'leasi', label: 'leasi', path: '/data/leasi/' },
+    { id: 'sheepdog', label: 'sheepdog', path: '/data/sheepdog/' },
+  ];
+}
+function rememberedWorkspace() {
+  const list = sessionWorkspaces();
+  const saved = UI.addSessionWs || S?.sessions?.lastWorkspace || cfg?.sessions?.lastWorkspace || (() => { try { return localStorage.getItem('sheepdog:lastSessionWorkspace') || ''; } catch { return ''; } })();
+  return list.some((w) => w.id === saved) ? saved : (list[0]?.id || 'leasi');
+}
+function enabledHosts() {
+  return (S?.hosts || cfg?.hosts || []).filter((h) => h.enabled);
+}
+function rememberedHostId() {
+  const hosts = enabledHosts();
+  const saved = UI.addSessionHost || S?.sessions?.lastHostId || cfg?.sessions?.lastHostId || '';
+  if (saved && hosts.some((h) => h.id === saved)) return saved;
+  return (hosts.find((h) => h.type === 'ssh') || hosts[0])?.id || '';
+}
+function previewSessionName(raw, wsId) {
+  const slug = String(raw || '').trim().replace(/^agy\//i, '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/-+/g, '-').replace(/^[-_]+|[-_]+$/g, '').slice(0, 60).replace(/[-_]+$/g, '');
+  if (!slug) return `agy/${wsId}-<name>`;
+  const prefix = `${wsId}-`;
+  return slug.startsWith(prefix) ? `agy/${slug}` : `agy/${prefix}${slug}`;
+}
+function renderAddSession() {
+  const list = sessionWorkspaces();
+  const wsId = rememberedWorkspace();
+  UI.addSessionWs = wsId;
+  const ws = list.find((w) => w.id === wsId) || list[0];
+  const hosts = enabledHosts();
+  const hostId = rememberedHostId();
+  UI.addSessionHost = hostId;
+  const hostPick = hosts.length > 1
+    ? `<select class="field" id="addSessionHost" aria-label="Target machine">${hosts.map((h) => `<option value="${esc(h.id)}" ${h.id === hostId ? 'selected' : ''}>${esc(h.name)}</option>`).join('')}</select>`
+    : '';
+  $('addSessionBody').innerHTML = `
+    <div class="add-session-row">
+      <input class="field wide" id="addSessionName" placeholder="Session name (e.g. rv-123)" value="${esc(UI.addSessionName)}" maxlength="80" autocomplete="off" ${UI.addSessionBusy ? 'disabled' : ''}>
+      <select class="field add-session-ws" id="addSessionWorkspace" aria-label="Workspace" ${UI.addSessionBusy ? 'disabled' : ''}>
+        ${list.map((w) => `<option value="${esc(w.id)}" ${w.id === wsId ? 'selected' : ''}>${esc(w.label)}</option>`).join('')}
+      </select>
+      ${hostPick}
+    </div>
+    <div class="add-session-meta">
+      <span class="mono" id="addSessionPreview">${esc(previewSessionName(UI.addSessionName, wsId))}</span>
+      <span class="mono" id="addSessionPath">${esc(ws?.path || '')}</span>
+    </div>
+    ${UI.addSessionErr ? `<div class="add-session-err">${esc(UI.addSessionErr)}</div>` : ''}
+    <div class="add-session-foot">
+      <button class="btn" data-act="close" ${UI.addSessionBusy ? 'disabled' : ''}>Cancel</button>
+      <button class="btn primary" data-act="session-add-submit" ${UI.addSessionBusy ? 'disabled' : ''}>${UI.addSessionBusy ? '<span class="spin"></span> Starting…' : 'Start session'}</button>
+    </div>`;
+}
+function closeAll() { for (const id of ['branchesScrim', 'statsScrim', 'lbScrim', 'tabScrim', 'replyScrim', 'addSessionScrim', 'settingsScrim', 'wizardScrim']) $(id).hidden = true; $('tip').hidden = true; }
 
 // ---------------------------------------------------------------- actions
 const actions = {
@@ -1483,6 +1538,45 @@ const actions = {
   pane: (el) => { openPane(el.dataset.pane); renderSettings(); },
   close: () => { closeAll(); if (WZ.step !== undefined && !cfg?.setupComplete) setConfig({ setupComplete: true }); },
   branches: () => { closeAll(); $('branchesScrim').hidden = false; renderBranches(); },
+  'session-add-open': () => {
+    closeAll();
+    UI.addSessionName = '';
+    UI.addSessionErr = '';
+    UI.addSessionBusy = false;
+    UI.addSessionWs = rememberedWorkspace();
+    UI.addSessionHost = rememberedHostId();
+    $('addSessionScrim').hidden = false;
+    renderAddSession();
+    $('addSessionName')?.focus();
+  },
+  'session-add-submit': async () => {
+    if (UI.addSessionBusy) return;
+    const name = ($('addSessionName')?.value ?? UI.addSessionName).trim();
+    const workspaceId = $('addSessionWorkspace')?.value || rememberedWorkspace();
+    const hostId = $('addSessionHost')?.value || UI.addSessionHost || '';
+    UI.addSessionName = name;
+    UI.addSessionWs = workspaceId;
+    UI.addSessionHost = hostId;
+    if (!name) { UI.addSessionErr = 'Enter a session name'; renderAddSession(); $('addSessionName')?.focus(); return; }
+    UI.addSessionBusy = true;
+    UI.addSessionErr = '';
+    renderAddSession();
+    try {
+      const res = await api('/api/sessions/add', { name, workspaceId, hostId });
+      try { localStorage.setItem('sheepdog:lastSessionWorkspace', workspaceId); } catch {}
+      if (S?.sessions) { S.sessions.lastWorkspace = workspaceId; S.sessions.lastHostId = res.hostId || hostId; }
+      if (cfg?.sessions) { cfg.sessions.lastWorkspace = workspaceId; cfg.sessions.lastHostId = res.hostId || hostId; }
+      UI.addSessionBusy = false;
+      closeAll();
+      toast(`Started ${res.sessionName}`);
+      poll(true);
+    } catch (e) {
+      UI.addSessionBusy = false;
+      UI.addSessionErr = e.message;
+      renderAddSession();
+      $('addSessionName')?.focus();
+    }
+  },
   stats: () => { closeAll(); $('statsScrim').hidden = false; loadStats(); },
   'today-open': () => { UI.statsDays = 1; actions.stats(); },
   leaderboard: () => { closeAll(); $('lbScrim').hidden = false; loadLeaderboard(); },
@@ -1891,6 +1985,19 @@ document.addEventListener('change', (e) => {
   const el = e.target;
   if (el.dataset?.cardLane) { moveSessionToLane(el.dataset.cardLane, el.value); return; }
   if (el.id === 'newHostPick' && el.value) { UI.newHost = el.value; const i = $('newHost'); if (i) i.value = el.value; return; }
+  if (el.id === 'addSessionWorkspace') {
+    UI.addSessionWs = el.value;
+    try { localStorage.setItem('sheepdog:lastSessionWorkspace', el.value); } catch {}
+    setConfig({ 'sessions.lastWorkspace': el.value });
+    renderAddSession();
+    $('addSessionName')?.focus();
+    return;
+  }
+  if (el.id === 'addSessionHost') {
+    UI.addSessionHost = el.value;
+    setConfig({ 'sessions.lastHostId': el.value });
+    return;
+  }
   if (!el.dataset.set) return;
   const v = el.dataset.type === 'number' ? Number(el.value) : el.value;
   setConfig({ [el.dataset.set]: v }).then(() => { if (el.tagName === 'SELECT') rerender(); });
@@ -1899,6 +2006,12 @@ document.addEventListener('input', (e) => {
   const el = e.target;
   if (el.dataset?.cardInput) { cardDrafts.set(el.dataset.cardInput, el.value); return; }
   if (el.id === 'laneAddInput') { UI.newLane = el.value; return; }
+  if (el.id === 'addSessionName') {
+    UI.addSessionName = el.value;
+    const prev = $('addSessionPreview');
+    if (prev) prev.textContent = previewSessionName(el.value, UI.addSessionWs || rememberedWorkspace());
+    return;
+  }
   if (el.id === 'newHost') UI.newHost = el.value;
   const kind = el.dataset.search;
   if (!kind) return;
@@ -1922,7 +2035,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Enter' && !e.shiftKey && e.target.id === 'herderInput') { e.preventDefault(); herderSend(); return; }
   if (e.key === 'Enter' && e.target.tagName === 'INPUT') {
-    const map = { ghToken: 'gh-token', ghRepo: 'gh-repo-add', slToken: 'sl-token', newHost: 'host-add', wzHost: 'wz-host-add', ghBranches: 'gh-branches', cmuxPw: 'cmux-pw', replyInput: 'reply-send', herderKey: 'herder-key', herderBase: 'herder-key', laneAddInput: 'lane-add-save', settingsNewLane: 'settings-lane-add' };
+    const map = { ghToken: 'gh-token', ghRepo: 'gh-repo-add', slToken: 'sl-token', newHost: 'host-add', wzHost: 'wz-host-add', ghBranches: 'gh-branches', cmuxPw: 'cmux-pw', replyInput: 'reply-send', herderKey: 'herder-key', herderBase: 'herder-key', laneAddInput: 'lane-add-save', settingsNewLane: 'settings-lane-add', addSessionName: 'session-add-submit' };
     const act = map[e.target.id];
     if (act) { e.preventDefault(); actions[act]({ dataset: {} }); }
   }
