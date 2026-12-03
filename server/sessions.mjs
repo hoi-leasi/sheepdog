@@ -123,7 +123,7 @@ else:
         else:
             args = [shlex.quote(prompt)]
     launch = f"{prog} {' '.join(args)}".strip()
-    inner = f"{launch}; exec {shlex.quote(shell)}"
+    inner = f'export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"; {launch}; exec {shlex.quote(shell)}'
 
 cmd = f"{shlex.quote(shell)} -lic {shlex.quote(inner)}"
 res = subprocess.run(
@@ -148,7 +148,7 @@ print(json.dumps({"ok": True, "sessionName": name, "workspacePath": cwd, "kind":
 `;
 
 export const KILL_TMUX_PY = `
-import json, shutil, subprocess, sys
+import json, os, shutil, subprocess, sys
 req = json.loads(sys.stdin.read())
 name = req["sessionName"]
 tmux_bin = shutil.which("tmux") or next((p for p in ("/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux") if os.path.exists(p)), None)
