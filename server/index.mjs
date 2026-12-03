@@ -15,7 +15,7 @@ import * as sl from './slack.mjs';
 import * as history from './history.mjs';
 import { suggest as suggestTickets } from './tickets.mjs';
 import { getLanes, addLane, removeLane, reorderLanes, resolveAgentLane, moveAgentLane } from './lanes.mjs';
-import { addSession, listWorkspaces } from './sessions.mjs';
+import { addSession, manageSession, killSession, listWorkspaces } from './sessions.mjs';
 import { DEFAULTS } from './config.mjs';
 import { log, loop, run } from './util.mjs';
 
@@ -86,14 +86,14 @@ function boardState() {
     const s = hostState.get(h.id) || {};
     const agents = (s.agents || []).map((a) => {
       const fk = a.pid ? `${h.id}:${a.pid}` : '';
-      const screen = a.screen || (fk ? cachedScreen(fk) : null) || null;
+      const screen = a.screen || (fk ? cachedScreen(fk) : null) || a.transcript || null;
       return {
         ...a,
         screen,
         focusable: !!a.pid && isFocusable(fk),
         focusVia: fk ? focusVia(fk) : null,
         canReply: !!a.pid && canReply(fk),
-        question: screen ? questionOf(screen, 24) : null,
+        question: screen ? (a.screen || (fk && cachedScreen(fk)) ? questionOf(screen, 24) : screen) : null,
         lane: (a.headless || a.parent) ? null : resolveAgentLane(h.id, a, lanes),
       };
     });
@@ -116,7 +116,7 @@ function boardState() {
     events: sl.prEvents,
     cmuxBlocked,
     today: c.board.showToday ? history.today(reviewMe(c)) : null,
-    sessions: { lastWorkspace: c.sessions?.lastWorkspace || 'leasi', lastHostId: c.sessions?.lastHostId || '', workspaces: listWorkspaces(c) },
+    sessions: { lastWorkspace: c.sessions?.lastWorkspace || 'leasi', lastHostId: c.sessions?.lastHostId || '', lastKind: c.sessions?.lastKind || 'agy', workspaces: listWorkspaces(c) },
     settings: { idleMinutes: c.idleMinutes, alerts: c.alerts, board: { ...c.board, lanes }, ticketLink: c.tickets.link },
     ticketSuggestion: ticketSuggestion(),
   };
@@ -157,9 +157,23 @@ const routes = {
   'POST /api/lanes/move': (b) => moveAgentLane(b, b.lane, { by: b.by === 'agent' ? 'agent' : 'user' }),
   'POST /api/lane': (b) => moveAgentLane(b, b.lane, { by: b.by || 'agent' }),
   'POST /api/sessions/add': async (b) => {
-    const res = await addSession({ name: b.name, workspaceId: b.workspaceId, hostId: b.hostId });
+    const res = await addSession({ name: b.name, workspaceId: b.workspaceId, hostId: b.hostId, kind: b.kind, prompt: b.prompt });
     refreshHosts();
     for (const ms of [1500, 3500, 6000]) setTimeout(refreshHosts, ms).unref?.();
+    return res;
+  },
+  'POST /api/sessions/manage': async (b) => {
+    if (!/^[\w.-]+:\d+$/.test(b.key || '')) throw new Error('Invalid session key');
+    const res = await manageSession({ key: b.key, killOld: b.killOld !== false });
+    refreshHosts();
+    for (const ms of [1000, 2500, 5000]) setTimeout(refreshHosts, ms).unref?.();
+    return res;
+  },
+  'POST /api/sessions/kill': async (b) => {
+    if (!/^[\w.-]+:\d+$/.test(b.key || '')) throw new Error('Invalid session key');
+    const res = await killSession({ key: b.key });
+    refreshHosts();
+    for (const ms of [800, 2000]) setTimeout(refreshHosts, ms).unref?.();
     return res;
   },
 

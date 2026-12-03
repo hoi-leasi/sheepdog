@@ -69,7 +69,7 @@ test('an unknown ticket or plain text is not a direct message; a known one needs
   assert.equal(await herder.direct('what is going on'), null);
   assert.equal(await herder.direct('XYZ-9 hello'), null);
   await assert.rejects(herder.direct('ABC-1'), /What should ABC-1 be told/);
-  await assert.rejects(herder.direct('ABC-1 run the tests'), /cmux tab/); // known, but not reachable here
+  await assert.rejects(herder.direct('ABC-1 run the tests'), /Sheepdog-managed terminal|cmux tab/); // known, but not reachable here
   await assert.rejects(herder.direct('1 run the tests'), /Can't type into ABC-1/); // bare number: agent 1
   await assert.rejects(herder.direct('agent 7 run the tests'), /Can't type into agent 7/);
   await assert.rejects(herder.direct('#7 run the tests'), /agent 7/);

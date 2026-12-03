@@ -54,7 +54,7 @@ function clock(ms) {
 // ---------------------------------------------------------------- app state
 let S = null;            // /api/state
 let cfg = null;          // /api/config (secrets redacted)
-const UI = { prFilter: 'all', lane: 'all', addingLane: false, newLane: '', addSessionName: '', addSessionWs: '', addSessionHost: '', addSessionBusy: false, addSessionErr: '', pane: 'pastures', hostTest: {}, sshHosts: null, newHost: '', statsDays: 7, stats: null, statsAt: 0, statsErr: '', lbDays: 7, lb: null, lbAt: 0, lbErr: '' };
+const UI = { prFilter: 'all', lane: 'all', addingLane: false, newLane: '', addSessionName: '', addSessionWs: '', addSessionHost: '', addSessionKind: '', addSessionPrompt: '', addSessionBusy: false, addSessionErr: '', pane: 'pastures', hostTest: {}, sshHosts: null, newHost: '', statsDays: 7, stats: null, statsAt: 0, statsErr: '', lbDays: 7, lb: null, lbAt: 0, lbErr: '' };
 const normLane = (l) => String(l || '').trim().toLowerCase();
 const laneLabel = (l) => { const s = String(l || '').trim(); return s && s === s.toLowerCase() ? s[0].toUpperCase() + s.slice(1) : s; };
 const lanesOf = (s = S) => s?.lanes || s?.settings?.board?.lanes || cfg?.board?.lanes || ['planning', 'implementing', 'review', 'misc'];
@@ -155,7 +155,7 @@ function cardBandHtml(a) {
       <span>${a.no ? `<span class="ano" title="Agent ${a.no}">${a.no}</span>` : ''}${label}</span>
       <span class="chip host">${esc(a.hostName)}</span>
       <span class="chip">${kindName(a.kind)}${a.app ? ' app' : ''}</span>
-      ${a.tmux?.session ? `<span class="chip mono" title="tmux session">${esc(a.tmux.session)}</span>` : ''}
+      ${a.tmux?.session ? `<button class="chip mono chip-btn" data-act="copy-tmux" data-session="${esc(a.tmux.session)}" title="Click to copy tmux attach command">${esc(a.tmux.session)}</button>` : ''}
       ${a.repo ? `<span class="repo">${esc(a.repo)}${a.branch ? `:${esc(a.branch)}` : ''}</span>` : ''}
       ${tok ? `<span class="tok-meta">${tok} tokens${pct ? ` (${pct})` : ''}</span>` : ''}
     </div>
@@ -197,14 +197,18 @@ function cardActionsHtml(a) {
     prev ? `<button class="btn solid card-act-lane" data-act="card-move-lane" data-card-key="${esc(a.key)}" data-lane="${esc(prev)}" title="Move session to ${esc(laneLabel(prev))}">← Move to ${esc(laneLabel(prev))}</button>` : '',
     next ? `<button class="btn solid card-act-lane" data-act="card-move-lane" data-card-key="${esc(a.key)}" data-lane="${esc(next)}" title="Move session to ${esc(laneLabel(next))}">Move to ${esc(laneLabel(next))} →</button>` : '',
   ].filter(Boolean).join('');
-  const notifyBtn = `<button class="btn solid card-act-notify" data-act="card-notify-pr" data-key="${esc(a.focusKey)}" data-kind="${esc(a.kind || '')}" ${a.canReply ? '' : 'disabled'} title="${a.canReply ? `Send ${notifyCmd} to this session` : 'Direct terminal relay is unavailable for this process'}">Notify pr-reviews</button>`;
-  return `${moveBtns}${notifyBtn}`;
+  const stopBtn = a.tmux?.session ? `<button class="btn solid card-act-stop" data-act="card-kill-terminal" data-key="${esc(a.focusKey)}" data-session="${esc(a.tmux.session)}" title="Stop this Sheepdog-managed terminal session">Stop</button>` : '';
+  const notifyBtn = `<button class="btn solid card-act-notify" data-act="card-notify-pr" data-key="${esc(a.focusKey)}" data-kind="${esc(a.kind || '')}" ${a.canReply ? '' : 'disabled'} title="${a.canReply ? `Send ${notifyCmd} to this session` : 'Manage terminal in Sheepdog to send commands'}">Notify pr-reviews</button>`;
+  return `${moveBtns}${stopBtn}${notifyBtn}`;
 }
 
 function cardReplyHtml(a) {
   const title = a.title || a.prompt || `${kindName(a.kind)} in ${a.repo || '?'}`;
   if (!a.canReply) {
-    return `<div class="card-noreply">Direct terminal relay is unavailable for this process (no active tmux session or terminal tab attached).</div>`;
+    return `<div class="card-noreply">
+      <span>Not in a Sheepdog-managed terminal yet.</span>
+      ${a.pid ? `<button class="btn solid card-manage-btn" data-act="card-manage-terminal" data-key="${esc(a.focusKey)}" title="Move/resume this session into a Sheepdog-managed terminal so you can send and read messages without cmux">Manage terminal in Sheepdog</button>` : ''}
+    </div>`;
   }
   const draft = cardDrafts.get(a.focusKey) || '';
   return `<div class="card-keys">
@@ -217,6 +221,7 @@ function cardReplyHtml(a) {
       <button class="btn solid" data-act="card-key" data-key="${esc(a.focusKey)}" data-press="down" title="Arrow down">↓</button>
       <button class="btn solid" data-act="card-key" data-key="${esc(a.focusKey)}" data-press="enter" title="Press Enter">⏎ Enter</button>
       <button class="btn solid" data-act="card-key" data-key="${esc(a.focusKey)}" data-press="escape" title="Press Escape (interrupts most agents)">Esc</button>
+      <button class="btn solid" data-act="card-key" data-key="${esc(a.focusKey)}" data-press="ctrl+c" title="Press Ctrl+C">Ctrl+C</button>
       <button class="btn solid" data-act="card-key" data-key="${esc(a.focusKey)}" data-press="shift+tab" title="Shift+Tab (switch mode)">⇧⇥</button>
     </div>
     <div class="card-input-row">
@@ -1543,11 +1548,16 @@ function rememberedHostId() {
   if (saved && hosts.some((h) => h.id === saved)) return saved;
   return (hosts.find((h) => h.type === 'ssh') || hosts[0])?.id || '';
 }
-function previewSessionName(raw, wsId) {
-  const slug = String(raw || '').trim().replace(/^agy\//i, '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/-+/g, '-').replace(/^[-_]+|[-_]+$/g, '').slice(0, 60).replace(/[-_]+$/g, '');
-  if (!slug) return `agy/${wsId}-<name>`;
+function rememberedKind() {
+  const saved = UI.addSessionKind || S?.sessions?.lastKind || cfg?.sessions?.lastKind || 'agy';
+  return ['agy', 'claude', 'codex', 'gemini', 'shell'].includes(saved) ? saved : 'agy';
+}
+function previewSessionName(raw, wsId, kind = 'agy') {
+  const k = ['agy', 'claude', 'codex', 'gemini', 'shell'].includes(kind) ? kind : 'agy';
+  const slug = String(raw || '').trim().replace(/^(?:agy|claude|codex|gemini|shell)\//i, '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/-+/g, '-').replace(/^[-_]+|[-_]+$/g, '').slice(0, 60).replace(/[-_]+$/g, '');
+  if (!slug) return `${k}/${wsId}-<name>`;
   const prefix = `${wsId}-`;
-  return slug.startsWith(prefix) ? `agy/${slug}` : `agy/${prefix}${slug}`;
+  return slug.startsWith(prefix) ? `${k}/${slug}` : `${k}/${prefix}${slug}`;
 }
 function renderAddSession() {
   const list = sessionWorkspaces();
@@ -1557,19 +1567,34 @@ function renderAddSession() {
   const hosts = enabledHosts();
   const hostId = rememberedHostId();
   UI.addSessionHost = hostId;
+  const kind = rememberedKind();
+  UI.addSessionKind = kind;
+  const kinds = [
+    ['agy', 'Antigravity (agy)'],
+    ['claude', 'Claude Code'],
+    ['codex', 'Codex'],
+    ['gemini', 'Gemini CLI'],
+    ['shell', 'Shell'],
+  ];
   const hostPick = hosts.length > 1
-    ? `<select class="field" id="addSessionHost" aria-label="Target machine">${hosts.map((h) => `<option value="${esc(h.id)}" ${h.id === hostId ? 'selected' : ''}>${esc(h.name)}</option>`).join('')}</select>`
+    ? `<select class="field" id="addSessionHost" aria-label="Target machine" ${UI.addSessionBusy ? 'disabled' : ''}>${hosts.map((h) => `<option value="${esc(h.id)}" ${h.id === hostId ? 'selected' : ''}>${esc(h.name)}</option>`).join('')}</select>`
     : '';
   $('addSessionBody').innerHTML = `
     <div class="add-session-row">
       <input class="field wide" id="addSessionName" placeholder="Session name (e.g. rv-123)" value="${esc(UI.addSessionName)}" maxlength="80" autocomplete="off" ${UI.addSessionBusy ? 'disabled' : ''}>
+      <select class="field" id="addSessionKind" aria-label="Agent" ${UI.addSessionBusy ? 'disabled' : ''}>
+        ${kinds.map(([v, lbl]) => `<option value="${v}" ${v === kind ? 'selected' : ''}>${lbl}</option>`).join('')}
+      </select>
       <select class="field add-session-ws" id="addSessionWorkspace" aria-label="Workspace" ${UI.addSessionBusy ? 'disabled' : ''}>
         ${list.map((w) => `<option value="${esc(w.id)}" ${w.id === wsId ? 'selected' : ''}>${esc(w.label)}</option>`).join('')}
       </select>
       ${hostPick}
     </div>
+    <div class="add-session-row">
+      <input class="field wide" id="addSessionPrompt" placeholder="Optional initial prompt…" value="${esc(UI.addSessionPrompt)}" maxlength="1000" autocomplete="off" ${UI.addSessionBusy || kind === 'shell' ? 'disabled' : ''}>
+    </div>
     <div class="add-session-meta">
-      <span class="mono" id="addSessionPreview">${esc(previewSessionName(UI.addSessionName, wsId))}</span>
+      <span class="mono" id="addSessionPreview">${esc(previewSessionName(UI.addSessionName, wsId, kind))}</span>
       <span class="mono" id="addSessionPath">${esc(ws?.path || '')}</span>
     </div>
     ${UI.addSessionErr ? `<div class="add-session-err">${esc(UI.addSessionErr)}</div>` : ''}
@@ -1589,10 +1614,12 @@ const actions = {
   'session-add-open': () => {
     closeAll();
     UI.addSessionName = '';
+    UI.addSessionPrompt = '';
     UI.addSessionErr = '';
     UI.addSessionBusy = false;
     UI.addSessionWs = rememberedWorkspace();
     UI.addSessionHost = rememberedHostId();
+    UI.addSessionKind = rememberedKind();
     $('addSessionScrim').hidden = false;
     renderAddSession();
     $('addSessionName')?.focus();
@@ -1602,18 +1629,22 @@ const actions = {
     const name = ($('addSessionName')?.value ?? UI.addSessionName).trim();
     const workspaceId = $('addSessionWorkspace')?.value || rememberedWorkspace();
     const hostId = $('addSessionHost')?.value || UI.addSessionHost || '';
+    const kind = $('addSessionKind')?.value || rememberedKind();
+    const prompt = ($('addSessionPrompt')?.value ?? UI.addSessionPrompt).trim();
     UI.addSessionName = name;
     UI.addSessionWs = workspaceId;
     UI.addSessionHost = hostId;
+    UI.addSessionKind = kind;
+    UI.addSessionPrompt = prompt;
     if (!name) { UI.addSessionErr = 'Enter a session name'; renderAddSession(); $('addSessionName')?.focus(); return; }
     UI.addSessionBusy = true;
     UI.addSessionErr = '';
     renderAddSession();
     try {
-      const res = await api('/api/sessions/add', { name, workspaceId, hostId });
+      const res = await api('/api/sessions/add', { name, workspaceId, hostId, kind, prompt });
       try { localStorage.setItem('sheepdog:lastSessionWorkspace', workspaceId); } catch {}
-      if (S?.sessions) { S.sessions.lastWorkspace = workspaceId; S.sessions.lastHostId = res.hostId || hostId; }
-      if (cfg?.sessions) { cfg.sessions.lastWorkspace = workspaceId; cfg.sessions.lastHostId = res.hostId || hostId; }
+      if (S?.sessions) { S.sessions.lastWorkspace = workspaceId; S.sessions.lastHostId = res.hostId || hostId; S.sessions.lastKind = kind; }
+      if (cfg?.sessions) { cfg.sessions.lastWorkspace = workspaceId; cfg.sessions.lastHostId = res.hostId || hostId; cfg.sessions.lastKind = kind; }
       UI.addSessionBusy = false;
       if (UI.lane !== 'all' && UI.lane !== 'misc') UI.lane = 'all';
       closeAll();
@@ -1820,6 +1851,44 @@ const actions = {
   'reply-key': (el) => sendReply(el.dataset.text != null ? { text: el.dataset.text, enter: false } : { press: el.dataset.press }),
   'reply-send': () => { const i = $('replyInput'); sendReply({ text: i.value }); i.value = ''; i.focus(); },
   'reply-open': () => { const k = UI.reply?.key; closeAll(); if (k) focusAgent(k); },
+  'copy-tmux': async (el) => {
+    const sess = el.dataset.session;
+    if (!sess) return;
+    const cmd = `tmux attach -t ${sess}`;
+    try { await navigator.clipboard.writeText(cmd); toast(`Copied: ${cmd}`); }
+    catch { toast(cmd); }
+  },
+  'card-manage-terminal': async (el) => {
+    const key = el.dataset.key;
+    if (!key) return;
+    const prev = el.textContent;
+    el.disabled = true;
+    el.textContent = 'Starting terminal…';
+    try {
+      const res = await api('/api/sessions/manage', { key });
+      toast(res.alreadyManaged ? `Already in ${res.sessionName}` : `Moved to Sheepdog terminal (${res.sessionName})`);
+      await poll(true);
+      for (const ms of [1000, 2500, 5000]) setTimeout(() => poll(true), ms);
+    } catch (e) {
+      toast(e.message, true);
+      el.disabled = false;
+      el.textContent = prev;
+    }
+  },
+  'card-kill-terminal': async (el) => {
+    const key = el.dataset.key;
+    const sess = el.dataset.session || 'this terminal session';
+    if (!key || !confirm(`Stop ${sess}?`)) return;
+    el.disabled = true;
+    try {
+      await api('/api/sessions/kill', { key });
+      toast(`Stopped ${sess}`);
+      await poll(true);
+    } catch (e) {
+      toast(e.message, true);
+      el.disabled = false;
+    }
+  },
   'tab-pick': async (el) => {
     try {
       const r = await api('/api/focus/link', { key: UI.tabKey, id: el.dataset.id });
@@ -2071,6 +2140,13 @@ document.addEventListener('change', (e) => {
     setConfig({ 'sessions.lastHostId': el.value });
     return;
   }
+  if (el.id === 'addSessionKind') {
+    UI.addSessionKind = el.value;
+    setConfig({ 'sessions.lastKind': el.value });
+    renderAddSession();
+    $('addSessionName')?.focus();
+    return;
+  }
   if (!el.dataset.set) return;
   const v = el.dataset.type === 'number' ? Number(el.value) : el.value;
   setConfig({ [el.dataset.set]: v }).then(() => { if (el.tagName === 'SELECT') rerender(); });
@@ -2082,7 +2158,11 @@ document.addEventListener('input', (e) => {
   if (el.id === 'addSessionName') {
     UI.addSessionName = el.value;
     const prev = $('addSessionPreview');
-    if (prev) prev.textContent = previewSessionName(el.value, UI.addSessionWs || rememberedWorkspace());
+    if (prev) prev.textContent = previewSessionName(el.value, UI.addSessionWs || rememberedWorkspace(), UI.addSessionKind || rememberedKind());
+    return;
+  }
+  if (el.id === 'addSessionPrompt') {
+    UI.addSessionPrompt = el.value;
     return;
   }
   if (el.id === 'newHost') UI.newHost = el.value;

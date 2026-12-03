@@ -730,7 +730,8 @@ def agy_attach(procs):
         a.update(sessionId=r["conversation_id"], title=clip(r.get("title") or r.get("preview"), 80),
                  prompt=clip(prompts.get(r["conversation_id"]) or r.get("preview")), headless=False,
                  state="working" if working else "waiting",
-                 stateSince=(asked if working else changed) or a["started"], lastActivity=changed)
+                 stateSince=(asked if working else changed) or a["started"], lastActivity=changed,
+                 _agy_preview=r.get("preview"))
 
 
 # ---------------------------------------------------------------- host
@@ -819,6 +820,68 @@ def detect_self_lane(a, lanes_map):
             a["selfLaneAt"] = best_at
 
 
+def _msg_text(content):
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts = []
+        for c in content:
+            if isinstance(c, dict) and c.get("type") in (None, "text", "input_text", "output_text") and c.get("text"):
+                parts.append(str(c["text"]))
+        return "\n".join(parts).strip()
+    return ""
+
+
+def _format_transcript(msgs, max_lines=32):
+    if not msgs:
+        return None
+    out = []
+    for role, txt in msgs[-6:]:
+        lines = [l.rstrip() for l in str(txt).strip().splitlines() if l.strip()]
+        if not lines:
+            continue
+        out.append(f"{role}: {lines[0]}")
+        out.extend(lines[1:8])
+        if len(lines) > 8:
+            out.append("…")
+    kept = out[-max_lines:]
+    return "\n".join(kept) if kept else None
+
+
+def extract_transcript(a):
+    kind = a.get("kind")
+    msgs = []
+    if kind == "claude" and a.get("_log"):
+        for e in read_json_lines(a["_log"], nbytes=200_000):
+            t = e.get("type")
+            if t not in ("user", "assistant"):
+                continue
+            txt = _msg_text((e.get("message") or {}).get("content"))
+            if txt and not txt.startswith("<"):
+                msgs.append(("You" if t == "user" else "Claude", txt))
+    elif kind == "codex" and a.get("_codex_log"):
+        for e in read_json_lines(a["_codex_log"], nbytes=200_000):
+            p = e.get("payload") or {}
+            if e.get("type") == "response_item" and p.get("type") == "message" and p.get("role") in ("user", "assistant"):
+                txt = _msg_text(p.get("content"))
+                if txt and not txt.startswith("<") and "AGENTS.md" not in txt[:200]:
+                    msgs.append(("You" if p["role"] == "user" else "Codex", txt))
+    elif kind == "gemini" and a.get("_log", "").startswith("gemini:"):
+        for e in read_json_lines(a["_log"][7:], nbytes=200_000):
+            t = e.get("type")
+            if t in ("user", "gemini"):
+                txt = gemini_text(e.get("content")).strip()
+                if txt and not txt.startswith("/"):
+                    msgs.append(("You" if t == "user" else "Gemini", txt))
+    elif kind == "agy":
+        if a.get("prompt"):
+            msgs.append(("You", a["prompt"]))
+        prev = (a.get("_agy_preview") or "").strip()
+        if prev and prev != a.get("prompt"):
+            msgs.append(("Agy", prev))
+    return _format_transcript(msgs)
+
+
 # ---------------------------------------------------------------- main
 def main():
     procs = list_procs()
@@ -885,6 +948,7 @@ def main():
             a.update({k: best[k] for k in ("sessionId", "title", "prompt", "state", "stateSince", "lastActivity", "originator")})
             a.update({k: best[k] for k in CTX_KEYS if k in best})
             a["headless"] = False
+            a["_codex_log"] = best["path"]
         else:
             # untitled TUI: waiting for its first prompt since it was started
             a.update(state="waiting", stateSince=a["started"], title=None, prompt=None, lastActivity=None, headless=False)
@@ -912,7 +976,13 @@ def main():
                 if not a.get("title") and tm.get("session"):
                     a["title"] = tm["session"]
         if not a.get("parent") and not a.get("headless"):
+            if not a.get("screen"):
+                tr = extract_transcript(a)
+                if tr:
+                    a["transcript"] = tr
             detect_self_lane(a, lanes_map)
+        a.pop("_codex_log", None)
+        a.pop("_agy_preview", None)
 
     sessions = [{k: r[k] for k in ("sessionId", "title", "prompt", "state", "stateSince", "lastActivity", "started", "cwd")
                  + CTX_KEYS if k in r}

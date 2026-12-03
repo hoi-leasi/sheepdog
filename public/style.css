@@ -171,6 +171,8 @@ a.tk:hover { color: #fff; background: rgba(255,255,255,.18); }
 .card-screen[hidden] { display: none; }
 .card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .card-actions .btn { height: 26px; padding: 0 10px; font-size: 12px; font-weight: 600; }
+.card-act-stop { border-color: rgba(255,69,58,.35); background: rgba(255,69,58,.12); color: #ff6961; }
+.card-act-stop:hover:not(:disabled) { background: rgba(255,69,58,.24); color: #fff; }
 .card-act-notify { margin-left: auto; border-color: rgba(10,132,255,.4); background: rgba(10,132,255,.14); color: var(--blue); }
 .card-act-notify:hover:not(:disabled) { background: rgba(10,132,255,.24); color: #fff; }
 .card-act-notify:disabled { opacity: .45; cursor: not-allowed; }
@@ -184,7 +186,11 @@ a.tk:hover { color: #fff; background: rgba(255,255,255,.18); }
 .card-input:focus { border-color: var(--accent); background: rgba(0,0,0,.45); }
 .card.turn .card-input { border-color: rgba(245,165,36,.5); }
 .card.turn .card-input:focus { border-color: var(--amber); }
-.card-noreply { font-size: 11.5px; color: var(--text3); }
+.chip-btn { cursor: pointer; background: transparent; }
+.chip-btn:hover { border-color: var(--text3); color: var(--text); }
+.card-noreply { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 11.5px; color: var(--text3); }
+.card-manage-btn { border-color: rgba(10,132,255,.4); background: rgba(10,132,255,.14); color: var(--blue); font-weight: 600; }
+.card-manage-btn:hover:not(:disabled) { background: rgba(10,132,255,.24); color: #fff; }
 .meta { display: flex; gap: 6px; align-items: center; font-size: 10.5px; color: var(--text3); min-width: 0; }
 .chip { border: 1px solid var(--line2); border-radius: 4px; padding: 0 5px; line-height: 15px; color: var(--text2); flex-shrink: 0; }
 .chip.host { background: rgba(255,255,255,.08); border-color: transparent; }

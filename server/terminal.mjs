@@ -430,8 +430,8 @@ export const canReply = (key) => {
   return app === 'cmux' || app === 'iterm' || app === 'terminal';
 };
 
-const KEYS = new Set(['enter', 'escape', 'tab', 'shift+tab', 'up', 'down', 'left', 'right', 'backspace']);
-const TMUX_KEYS = { enter: 'Enter', escape: 'Escape', tab: 'Tab', 'shift+tab': 'BTab', up: 'Up', down: 'Down', left: 'Left', right: 'Right', backspace: 'BSpace' };
+const KEYS = new Set(['enter', 'escape', 'tab', 'shift+tab', 'up', 'down', 'left', 'right', 'backspace', 'ctrl+c']);
+const TMUX_KEYS = { enter: 'Enter', escape: 'Escape', tab: 'Tab', 'shift+tab': 'BTab', up: 'Up', down: 'Down', left: 'Left', right: 'Right', backspace: 'BSpace', 'ctrl+c': 'C-c' };
 const SSH_TMUX_PY = `
 import json, subprocess, sys, time
 req = json.loads(sys.stdin.read())
@@ -505,7 +505,10 @@ export async function readScreen(key, lines = 40, { scrollback = false } = {}) {
     return { text, question: questionOf(text) };
   }
   const t = targets.get(key);
-  if (!t) throw new Error('No terminal tab or tmux session found for this agent');
+  if (!t) {
+    if (ah?.agent?.transcript) return { text: ah.agent.transcript, question: ah.agent.transcript, fromTranscript: true };
+    throw new Error('No Sheepdog-managed terminal or tab found for this agent');
+  }
   let text = '';
   if (t.app === 'cmux') {
     text = (await cmux(['read-screen', ...cmuxTarget(key), ...(scrollback ? ['--scrollback'] : []), '--lines', String(n)])).replace(/\s+$/, '');
@@ -577,7 +580,7 @@ export function questionOf(text, max = 18) {
   return out.map((l) => l.slice(Number.isFinite(indent) ? indent : 0)).join('\n');
 }
 
-const ASCII_KEYS = { enter: '\r', escape: '\x1b', tab: '\t', 'shift+tab': '\x1b[Z', up: '\x1b[A', down: '\x1b[B', left: '\x1b[D', right: '\x1b[C', backspace: '\x7f' };
+const ASCII_KEYS = { enter: '\r', escape: '\x1b', tab: '\t', 'shift+tab': '\x1b[Z', up: '\x1b[A', down: '\x1b[B', left: '\x1b[D', right: '\x1b[C', backspace: '\x7f', 'ctrl+c': '\x03' };
 
 /** Type text into the agent's tab/session (then Enter unless `enter` is false), or press one of KEYS. */
 export async function sendToAgent(key, { text, press, enter = true } = {}) {
@@ -590,7 +593,10 @@ export async function sendToAgent(key, { text, press, enter = true } = {}) {
     return { ok: true, screen, question: questionOf(screen, 22) };
   }
   const t = targets.get(key);
-  if (!t) throw new Error('No terminal tab or tmux session found for this agent');
+  if (!t) {
+    if (ah?.agent?.transcript) return { text: ah.agent.transcript, question: ah.agent.transcript, fromTranscript: true };
+    throw new Error('No Sheepdog-managed terminal or tab found for this agent');
+  }
   if (t.app === 'cmux') {
     const at = cmuxTarget(key);
     if (press) {

@@ -274,7 +274,14 @@ async function runTool(name, input) {
   if (name === 'list_prs') return JSON.stringify(prsNow());
   const { agent, error } = resolveAgent(input.agent);
   if (error) return error;
-  if (!canReply(agent.key)) return `Can't reach ${label(agent)}'s chat: it isn't in a cmux tab Sheepdog can read.`;
+  if (!canReply(agent.key)) {
+    if (name === 'read_agent') {
+      const lines = Math.min(200, Math.max(40, Number(input.lines) || 120));
+      const fallback = await readScreen(agent.key, lines, { scrollback: true }).catch(() => null);
+      if (fallback?.text) return `Recent messages of ${label(agent)}:\n${fallback.text}`;
+    }
+    return `Can't reach ${label(agent)}'s chat: it isn't in a Sheepdog-managed terminal (tmux or cmux).`;
+  }
   if (name === 'read_agent') {
     const lines = Math.min(200, Math.max(40, Number(input.lines) || 120));
     const { text } = await readScreen(agent.key, lines, { scrollback: true });
@@ -454,7 +461,7 @@ export async function direct(text) {
   if (!msg) throw new Error(`What should ${hits[0].ticket || id} be told?`);
   const pick = hits.length === 1 ? hits[0] : hits.find((a) => a.state === 'your_turn') || null;
   if (!pick) throw new Error(`${id} has ${hits.length} agents: use its agent number (${hits.map((a) => `agent ${a.agent_no}`).join(', ')}).`);
-  if (!canReply(pick.key)) throw new Error(`Can't type into ${label(pick)}: it isn't in a cmux tab Sheepdog can reach.`);
+  if (!canReply(pick.key)) throw new Error(`Can't type into ${label(pick)}: it isn't in a Sheepdog-managed terminal (tmux or cmux). Click “Manage terminal in Sheepdog” on its card first.`);
   await sendToAgent(pick.key, { text: msg });
   view.push({ role: 'you', text });
   view.push({ role: 'note', text: `Sent to ${label(pick)}.` });
