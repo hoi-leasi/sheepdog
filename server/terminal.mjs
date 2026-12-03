@@ -23,6 +23,8 @@ const TERMINAL_APP = '/System/Applications/Utilities/Terminal.app';
 let targets = new Map();
 let lastSurfaces = [];
 let matchVia = new Map(); // `${hostId}:${pid}` -> { app: 'cmux'|'iterm', ... }
+const screenCache = new Map(); // `${hostId}:${pid}` -> last non-empty terminal screen text
+export const cachedScreen = (key) => screenCache.get(key) || null;
 
 // cmux only lets outside programs (like Sheepdog) use its control socket in some modes, set under
 // cmux › Settings › Automation › Socket Control Mode. "cmux processes only" (the default) and "Off" block us;
@@ -333,15 +335,19 @@ export async function updateTabTargets() {
     for (const [k, t] of next) tabTitles.set(k, t.title);
     targets = next;
     matchVia = via;
+    for (const k of screenCache.keys()) if (!alive.has(k)) screenCache.delete(k);
 
     // Populate live screen output for non-tmux agents matched to a local terminal tab so the board has it ready.
+    const reads = [];
     for (const { hostId, a } of [...local, ...remote]) {
       if (a.headless || a.parent || a.tmux?.pane) continue;
       const key = `${hostId}:${a.pid}`;
+      if (!a.screen && screenCache.has(key)) a.screen = screenCache.get(key);
       if (targets.has(key)) {
-        readScreen(key, 45).then(({ text }) => { if (text) a.screen = text; }, () => {});
+        reads.push(readScreen(key, 45).then(({ text }) => { if (text) a.screen = text; }, () => {}));
       }
     }
+    if (reads.length) await Promise.all(reads);
   } catch (e) {
     log('tab mapping failed:', e.message);
   }
@@ -464,8 +470,11 @@ async function runTmux(ah, payload) {
     const lines = Math.min(200, Math.max(5, Number(payload.lines) || 45));
     const out = await run(TMUX_BIN, [...base, 'capture-pane', '-p', '-t', tm.pane, '-S', `-${lines}`], { timeout: 5000 });
     const text = out.replace(/\s+$/, '').split('\n').slice(-Math.max(60, lines)).join('\n');
-    agent.screen = text;
-    return text;
+    if (text) {
+      agent.screen = text;
+      screenCache.set(`${host.id}:${agent.pid}`, text);
+    }
+    return text || agent.screen || '';
   }
   if (!validSshTarget(host.ssh)) throw new Error('Invalid SSH host');
   const out = await run('ssh', [...SSH_OPTS, host.ssh, 'python3', '-c', SSH_TMUX_PY], {
@@ -473,8 +482,11 @@ async function runTmux(ah, payload) {
     timeout: 10000,
   });
   const text = out.replace(/\s+$/, '');
-  agent.screen = text;
-  return text;
+  if (text) {
+    agent.screen = text;
+    screenCache.set(`${host.id}:${agent.pid}`, text);
+  }
+  return text || agent.screen || '';
 }
 
 function cmuxTarget(key) {
@@ -528,21 +540,26 @@ on run argv
 end run`, `/dev/${t.tty}`], { timeout: 5000 });
     text = raw.replace(/\s+$/, '').split('\n').slice(-n).join('\n');
   }
-  if (ah?.agent && text) ah.agent.screen = text;
-  return { text, question: questionOf(text) };
+  if (text) {
+    screenCache.set(key, text);
+    if (ah?.agent) ah.agent.screen = text;
+  }
+  const final = text || screenCache.get(key) || ah?.agent?.screen || '';
+  return { text: final, question: questionOf(final) };
 }
 
 // lines that are the agent's own chrome, not what it said
 const CHROME = /^\s*(✻|✢|✳|✶|└ Tip:|Tip:|Worked for|⎿\s+(Queued|Allowed)|\? for shortcuts|← for agents)/;
 /**
  * What a waiting agent is asking: the end of its screen above the input box, without the status lines.
- * Claude Code draws its input between two ──── rules (❯ inside); Codex has a "›" input line near the bottom.
- * A screen without an input box (a permission dialog, say) is kept whole: the choices are the question.
+ * Claude Code and Antigravity draw their input box near the bottom between two ──── rules (❯ or > inside);
+ * Codex has a "›" input line near the bottom. Only look near the bottom so historical user prompts (──── + >)
+ * higher up on the screen never cut off the current turn's output.
  */
 export function questionOf(text, max = 18) {
   const lines = String(text || '').split('\n').map((l) => l.replace(/\s+$/, ''));
   let cut = lines.length;
-  for (let i = lines.length - 2; i >= 0; i--) {
+  for (let i = lines.length - 2; i >= Math.max(0, lines.length - 12); i--) {
     if (/^\s*─{10,}$/.test(lines[i]) && /^\s*[❯>]/.test(lines[i + 1])) { cut = i; break; }
   }
   if (cut === lines.length) {
@@ -550,8 +567,11 @@ export function questionOf(text, max = 18) {
   }
   const keep = lines.slice(0, cut).filter((l) => !CHROME.test(l)).map((l) => l.replace(/\s*\(turn off recaps in \/config\)/, '').replace(/^(\s*)※ recap:\s*/, '$1'));
   while (keep.length && !keep.at(-1).trim()) keep.pop();
-  const out = keep.slice(-max);
+  let out = keep.slice(-max);
   while (out.length && !out[0].trim()) out.shift();
+  if (!out.length) {
+    out = lines.slice(0, cut).filter((l) => l.trim()).slice(-max);
+  }
   // the screen is indented the same throughout: drop the shared indent
   const indent = Math.min(...out.filter((l) => l.trim()).map((l) => l.match(/^\s*/)[0].length));
   return out.map((l) => l.slice(Number.isFinite(indent) ? indent : 0)).join('\n');

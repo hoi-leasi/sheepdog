@@ -97,7 +97,7 @@ function agentsOf(s) {
       const since = a.stateSince || a.lastActivity || a.started || nowSec;
       const waited = Math.max(0, nowSec - since);
       const status = a.state === 'working' ? 'working' : waited >= idleAfter ? 'idle' : 'turn';
-      out.push({ ...a, hostName: h.name, status, since: waited, key: `${h.id}:${a.sessionId || a.pid}`, focusKey: a.pid ? `${h.id}:${a.pid}` : '' });
+      out.push({ ...a, hostName: h.name, status, since: waited, key: `${h.id}:${a.pid || a.sessionId}`, focusKey: a.pid ? `${h.id}:${a.pid}` : `${h.id}:${a.sessionId}` });
     }
   }
   const rank = { turn: 0, working: 1, idle: 2 };
@@ -115,12 +115,23 @@ function ticketHtml(t) {
 
 const cardDrafts = new Map(); // focusKey -> draft text
 const fullScreenCards = new Set(); // focusKey -> show full terminal capture
+const cardScreenCache = new Map(); // focusKey -> last non-empty terminal screen text
+const collapsedCards = new Set((() => {
+  try { return JSON.parse(localStorage.getItem('sheepdog.collapsedCards') || '[]'); } catch { return []; }
+})());
+function saveCollapsedCards() {
+  try { localStorage.setItem('sheepdog.collapsedCards', JSON.stringify([...collapsedCards])); } catch {}
+}
+const cardKeyOf = (a) => a.focusKey || a.key;
 
 function cardBandHtml(a) {
+  const k = cardKeyOf(a);
   const label = { turn: 'Your turn', working: 'Working', idle: 'Idle' }[a.status];
   const tok = fmtTokens(a.tokens);
   const pct = a.contextPct != null ? `${a.contextPct}% ctx` : null;
-  const full = fullScreenCards.has(a.focusKey);
+  const full = fullScreenCards.has(k);
+  const collapsed = collapsedCards.has(k);
+  const hasScreen = !!(a.screen || a.question || cardScreenCache.get(k));
   return `<div class="band-left">
       <span>${a.no ? `<span class="ano" title="Agent ${a.no}">${a.no}</span>` : ''}${label}</span>
       <span class="chip host">${esc(a.hostName)}</span>
@@ -130,7 +141,8 @@ function cardBandHtml(a) {
       ${tok ? `<span class="tok-meta">${tok} tokens${pct ? ` (${pct})` : ''}</span>` : ''}
     </div>
     <div class="band-right">
-      ${a.screen ? `<button class="band-btn" data-act="card-full" data-key="${esc(a.focusKey)}" title="Toggle between compact question view and full terminal output">${full ? 'Compact view' : 'Full terminal'}</button>` : ''}
+      ${!collapsed && hasScreen ? `<button class="band-btn" data-act="card-full" data-key="${esc(k)}" title="Toggle between compact question view and full terminal output">${full ? 'Compact view' : 'Full terminal'}</button>` : ''}
+      <button class="band-btn" data-act="card-collapse" data-key="${esc(k)}" aria-expanded="${!collapsed}" title="${collapsed ? 'Expand session' : 'Collapse session'}">${collapsed ? '▸ Expand' : '▾ Collapse'}</button>
       <span>${dur(a.since)}</span>
     </div>`;
 }
@@ -166,14 +178,22 @@ function cardReplyHtml(a) {
 }
 
 function cardScreenText(a) {
-  const full = fullScreenCards.has(a.focusKey);
-  return full ? (a.screen || a.question || '') : (a.question || a.screen || '');
+  const k = cardKeyOf(a);
+  const full = fullScreenCards.has(k);
+  const raw = full ? (a.screen || a.question || '') : (a.question || a.screen || '');
+  if (raw) {
+    cardScreenCache.set(k, raw);
+    return raw;
+  }
+  return cardScreenCache.get(k) || '';
 }
 
 function card(a) {
+  const k = cardKeyOf(a);
   const scr = cardScreenText(a);
-  const full = fullScreenCards.has(a.focusKey);
-  return `<div class="card ${a.status}" data-card-key="${esc(a.key)}" data-focus-key="${esc(a.focusKey)}">
+  const full = fullScreenCards.has(k);
+  const collapsed = collapsedCards.has(k);
+  return `<div class="card ${a.status}${collapsed ? ' collapsed' : ''}" data-card-key="${esc(a.key)}" data-focus-key="${esc(k)}">
     <div class="band">${cardBandHtml(a)}</div>
     <div class="body">
       <div class="card-info">${cardInfoHtml(a)}</div>
@@ -207,9 +227,10 @@ function renderBoard() {
   for (const el of grid.querySelectorAll('.card[data-card-key]')) existing.set(el.dataset.cardKey, el);
   const liveKeys = new Set(agents.map((a) => a.key));
   for (const [k, el] of existing) {
-    if (!liveKeys.has(k)) { el.remove(); existing.delete(k); }
+    if (!liveKeys.has(k)) { el.remove(); existing.delete(k); cardScreenCache.delete( k ); }
   }
   agents.forEach((a, idx) => {
+    const k = cardKeyOf(a);
     let el = existing.get(a.key);
     if (!el) {
       const tmp = document.createElement('div');
@@ -220,7 +241,9 @@ function renderBoard() {
       if (pre) pre.scrollTop = pre.scrollHeight;
       return;
     }
-    el.className = `card ${a.status}`;
+    const collapsed = collapsedCards.has(k);
+    el.className = `card ${a.status}${collapsed ? ' collapsed' : ''}`;
+    const scr = cardScreenText(a);
     const bandEl = el.querySelector('.band');
     const bandHtml = cardBandHtml(a);
     if (bandEl && bandEl.innerHTML !== bandHtml) bandEl.innerHTML = bandHtml;
@@ -229,8 +252,7 @@ function renderBoard() {
     if (infoEl && infoEl.innerHTML !== infoHtml) infoEl.innerHTML = infoHtml;
     const pre = el.querySelector('.card-screen');
     if (pre) {
-      const scr = cardScreenText(a);
-      const full = fullScreenCards.has(a.focusKey);
+      const full = fullScreenCards.has(k);
       pre.classList.toggle('full', full);
       pre.hidden = !scr;
       if (pre.textContent !== scr) {
@@ -293,6 +315,11 @@ function alertOn(agents) {
 function scrollToAgentCard(focusKey) {
   if (!focusKey) return;
   closeAll();
+  if (collapsedCards.has(focusKey)) {
+    collapsedCards.delete(focusKey);
+    saveCollapsedCards();
+    renderBoard();
+  }
   const el = document.querySelector(`.card[data-focus-key="${CSS.escape(focusKey)}"]`);
   if (!el) return;
   el.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -1358,10 +1385,19 @@ const actions = {
     renderBoard();
     if (fullScreenCards.has(k)) {
       api(`/api/screen?key=${encodeURIComponent(k)}&lines=120`).then(({ text }) => {
+        if (text) cardScreenCache.set(k, text);
         const pre = document.querySelector(`.card[data-focus-key="${CSS.escape(k)}"] .card-screen`);
         if (pre && text) { pre.textContent = text; pre.scrollTop = pre.scrollHeight; }
       }).catch(() => {});
     }
+  },
+  'card-collapse': (el) => {
+    const k = el.dataset.key;
+    if (!k) return;
+    if (collapsedCards.has(k)) collapsedCards.delete(k);
+    else collapsedCards.add(k);
+    saveCollapsedCards();
+    renderBoard();
   },
   'card-key': (el) => {
     const k = el.dataset.key;

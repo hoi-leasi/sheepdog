@@ -147,6 +147,7 @@ export async function pollHost(host) {
     applyCodexSticky(host.id, data);
     const now = Date.now() / 1000;
     const re = ticketRegex();
+    const prevByPid = new Map((hostState.get(host.id)?.agents || []).map((a) => [a.pid || a.sessionId, a]));
     for (const a of data.agents) {
       const key = `${host.id}:${a.sessionId || a.pid}`;
       const prev = stateSeen.get(key);
@@ -154,6 +155,8 @@ export async function pollHost(host) {
       if (!a.stateSince) a.stateSince = stateSeen.get(key).since;
       a.host = host.id;
       a.ticket = ticketOf(a, re);
+      const prevAgent = prevByPid.get(a.pid || a.sessionId);
+      if (!a.screen && prevAgent?.screen) a.screen = prevAgent.screen;
     }
     hostState.set(host.id, { ok: true, at: Date.now(), ...data });
   } catch (e) {
