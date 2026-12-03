@@ -80,18 +80,19 @@ cwd = os.path.expanduser(req["workspacePath"])
 if not os.path.isdir(cwd):
     print(json.dumps({"ok": False, "error": f"Workspace folder not found: {cwd}"}))
     sys.exit(0)
-if not shutil.which("tmux"):
+tmux_bin = shutil.which("tmux") or next((p for p in ("/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux") if os.path.exists(p)), None)
+if not tmux_bin:
     print(json.dumps({"ok": False, "error": "tmux is not installed on this machine. Install tmux so Sheepdog can manage terminal sessions."}))
     sys.exit(0)
 
 name = base_name
 if unique:
     n = 2
-    while subprocess.run(["tmux", "has-session", "-t", f"={name}"], capture_output=True, text=True).returncode == 0:
+    while subprocess.run([tmux_bin, "has-session", "-t", f"={name}"], capture_output=True, text=True).returncode == 0:
         name = f"{base_name}-{n}"
         n += 1
 else:
-    has = subprocess.run(["tmux", "has-session", "-t", f"={name}"], capture_output=True, text=True)
+    has = subprocess.run([tmux_bin, "has-session", "-t", f"={name}"], capture_output=True, text=True)
     if has.returncode == 0:
         print(json.dumps({"ok": False, "error": f"Session {name} already exists"}))
         sys.exit(0)
@@ -126,7 +127,7 @@ else:
 
 cmd = f"{shlex.quote(shell)} -lic {shlex.quote(inner)}"
 res = subprocess.run(
-    ["tmux", "new-session", "-d", "-x", "140", "-y", "40", "-s", name, "-c", cwd, cmd],
+    [tmux_bin, "new-session", "-d", "-x", "140", "-y", "40", "-s", name, "-c", cwd, cmd],
     capture_output=True,
     text=True,
 )
@@ -134,10 +135,10 @@ if res.returncode != 0:
     err = (res.stderr or res.stdout or "Failed to start tmux session").strip()
     print(json.dumps({"ok": False, "error": err}))
     sys.exit(0)
-subprocess.run(["tmux", "set-option", "-t", f"={name}:", "@agent-managed", "1"], capture_output=True)
-subprocess.run(["tmux", "set-option", "-t", f"={name}:", "@sheepdog-managed", "1"], capture_output=True)
-subprocess.run(["tmux", "set-option", "-t", f"={name}:", "@sheepdog-kind", kind], capture_output=True)
-subprocess.run(["tmux", "set-option", "-t", f"={name}:", "@agent-last-attach", str(int(time.time()))], capture_output=True)
+subprocess.run([tmux_bin, "set-option", "-t", f"={name}:", "@agent-managed", "1"], capture_output=True)
+subprocess.run([tmux_bin, "set-option", "-t", f"={name}:", "@sheepdog-managed", "1"], capture_output=True)
+subprocess.run([tmux_bin, "set-option", "-t", f"={name}:", "@sheepdog-kind", kind], capture_output=True)
+subprocess.run([tmux_bin, "set-option", "-t", f"={name}:", "@agent-last-attach", str(int(time.time()))], capture_output=True)
 if replace_pid > 1 and replace_pid != os.getpid():
     try:
         os.kill(replace_pid, signal.SIGTERM)
@@ -150,10 +151,11 @@ export const KILL_TMUX_PY = `
 import json, shutil, subprocess, sys
 req = json.loads(sys.stdin.read())
 name = req["sessionName"]
-if not shutil.which("tmux"):
+tmux_bin = shutil.which("tmux") or next((p for p in ("/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux") if os.path.exists(p)), None)
+if not tmux_bin:
     print(json.dumps({"ok": False, "error": "tmux is not installed"}))
     sys.exit(0)
-res = subprocess.run(["tmux", "kill-session", "-t", f"={name}"], capture_output=True, text=True)
+res = subprocess.run([tmux_bin, "kill-session", "-t", f"={name}"], capture_output=True, text=True)
 if res.returncode != 0:
     err = (res.stderr or res.stdout or f"Could not stop session {name}").strip()
     print(json.dumps({"ok": False, "error": err}))

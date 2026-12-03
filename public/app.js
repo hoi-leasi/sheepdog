@@ -1864,12 +1864,14 @@ const actions = {
     const prev = el.textContent;
     el.disabled = true;
     el.textContent = 'Starting terminal…';
+    toast('Starting Sheepdog terminal…');
     try {
       const res = await api('/api/sessions/manage', { key });
       toast(res.alreadyManaged ? `Already in ${res.sessionName}` : `Moved to Sheepdog terminal (${res.sessionName})`);
       await poll(true);
       for (const ms of [1000, 2500, 5000]) setTimeout(() => poll(true), ms);
     } catch (e) {
+      console.error('manage terminal failed:', e);
       toast(e.message, true);
       el.disabled = false;
       el.textContent = prev;

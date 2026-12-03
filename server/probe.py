@@ -190,6 +190,9 @@ def env_ssh_port(env):
         return None
 
 
+TMUX_BIN = shutil.which("tmux") or next((p for p in ("/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux") if os.path.exists(p)), "tmux")
+
+
 def tmux_client_pids(env):
     """Agents inside tmux: the tmux clients (`tmux attach` processes) currently showing the agent's session,
     most recently active first. The agent's own environment is tmux's, from whoever started tmux first."""
@@ -197,7 +200,7 @@ def tmux_client_pids(env):
     if not tmux or not pane:
         return []
     sock = tmux.split(b",")[0].decode(errors="replace")
-    base = ["tmux", "-S", sock]
+    base = [TMUX_BIN, "-S", sock]
     session = run(base + ["display-message", "-p", "-t", pane.decode(errors="replace"), "#{session_name}"]).strip()
     if not session:
         return []
@@ -225,7 +228,7 @@ def tmux_panes_by_tty():
             pass
     seen = set()
     for sock in socks:
-        cmd = ["tmux", "-S", sock] if sock else ["tmux"]
+        cmd = [TMUX_BIN, "-S", sock] if sock else [TMUX_BIN]
         out = run(cmd + ["list-panes", "-a", "-F", "#{pane_tty}\t#{socket_path}\t#{pane_id}\t#{session_name}"])
         for line in out.splitlines():
             parts = line.split("\t")
@@ -244,7 +247,7 @@ def tmux_panes_by_tty():
 def capture_tmux_pane(tm, lines=40):
     if not tm or not tm.get("pane"):
         return None
-    cmd = ["tmux", "-S", tm["socket"]] if tm.get("socket") else ["tmux"]
+    cmd = [TMUX_BIN, "-S", tm["socket"]] if tm.get("socket") else [TMUX_BIN]
     out = run(cmd + ["capture-pane", "-p", "-t", tm["pane"], "-S", f"-{lines}"])
     if not out:
         return None
