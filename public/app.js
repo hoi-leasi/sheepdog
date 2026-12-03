@@ -178,6 +178,29 @@ function cardInfoHtml(a) {
     ${a.prompt && a.prompt !== title ? `<div class="prompt"><span class="prompt-lbl">Last prompt:</span> ${esc(a.prompt)}</div>` : ''}`;
 }
 
+function adjacentLanes(curLane, lanes = lanesOf()) {
+  if (!Array.isArray(lanes) || lanes.length <= 1) return { prev: null, next: null };
+  const idx = lanes.findIndex((l) => normLane(l) === normLane(curLane));
+  if (idx === -1) return { prev: null, next: null };
+  return {
+    prev: idx > 0 ? lanes[idx - 1] : null,
+    next: idx < lanes.length - 1 ? lanes[idx + 1] : null,
+  };
+}
+
+function cardActionsHtml(a) {
+  const lanes = lanesOf();
+  const curLane = a.lane || lanes.at(-1) || 'misc';
+  const { prev, next } = adjacentLanes(curLane, lanes);
+  const notifyCmd = a.kind === 'codex' ? '$notify-pr-reviews' : '/notify-pr-reviews';
+  const moveBtns = [
+    prev ? `<button class="btn solid card-act-lane" data-act="card-move-lane" data-card-key="${esc(a.key)}" data-lane="${esc(prev)}" title="Move session to ${esc(laneLabel(prev))}">← Move to ${esc(laneLabel(prev))}</button>` : '',
+    next ? `<button class="btn solid card-act-lane" data-act="card-move-lane" data-card-key="${esc(a.key)}" data-lane="${esc(next)}" title="Move session to ${esc(laneLabel(next))}">Move to ${esc(laneLabel(next))} →</button>` : '',
+  ].filter(Boolean).join('');
+  const notifyBtn = `<button class="btn solid card-act-notify" data-act="card-notify-pr" data-key="${esc(a.focusKey)}" data-kind="${esc(a.kind || '')}" ${a.canReply ? '' : 'disabled'} title="${a.canReply ? `Send ${notifyCmd} to this session` : 'Direct terminal relay is unavailable for this process'}">Notify pr-reviews</button>`;
+  return `${moveBtns}${notifyBtn}`;
+}
+
 function cardReplyHtml(a) {
   const title = a.title || a.prompt || `${kindName(a.kind)} in ${a.repo || '?'}`;
   if (!a.canReply) {
@@ -223,6 +246,7 @@ function card(a) {
     <div class="body">
       <div class="card-info">${cardInfoHtml(a)}</div>
       <pre class="card-screen ${full ? 'full' : ''}" ${scr ? '' : 'hidden'}>${esc(scr)}</pre>
+      <div class="card-actions">${cardActionsHtml(a)}</div>
       <div class="card-reply" data-can-reply="${a.canReply ? 1 : 0}">${cardReplyHtml(a)}</div>
     </div>
   </div>`;
@@ -245,8 +269,8 @@ function lanePickerHtml(agents) {
       const inLane = agents.filter((a) => normLane(a.lane) === normLane(l));
       const turn = inLane.filter((a) => a.status === 'turn').length;
       const on = UI.lane !== 'all' && normLane(UI.lane) === normLane(l);
-      return `<div class="lane-pill ${on ? 'on' : ''}" data-drop-lane="${esc(l)}">
-        <button class="lane-btn" data-act="lane-pick" data-lane="${esc(l)}" title="Filter by ${esc(laneLabel(l))} (or drop a session card here)">
+      return `<div class="lane-pill ${on ? 'on' : ''}" draggable="true" data-drag-lane="${esc(l)}" data-drop-lane="${esc(l)}">
+        <button class="lane-btn" data-act="lane-pick" data-lane="${esc(l)}" title="Filter by ${esc(laneLabel(l))} · drag to reorder · drop a session card here">
           ${turn ? `<i class="lane-turn" title="${turn} waiting on you"></i>` : ''}
           <span>${esc(laneLabel(l))}</span>
           <span class="lane-cnt">${inLane.length}</span>
@@ -371,6 +395,9 @@ function renderBoard() {
         if (atBottom) pre.scrollTop = pre.scrollHeight;
       }
     }
+    const actionsEl = el.querySelector('.card-actions');
+    const actionsHtml = cardActionsHtml(a);
+    if (actionsEl && actionsEl.innerHTML !== actionsHtml) actionsEl.innerHTML = actionsHtml;
     const replyEl = el.querySelector('.card-reply');
     const canStr = String(a.canReply ? 1 : 0);
     if (replyEl && replyEl.dataset.canReply !== canStr) {
@@ -460,11 +487,29 @@ async function moveSessionToLane(key, lane) {
   }
 }
 
-async function sendCardMessage(key, body) {
+async function reorderLanesUi(nextLanes) {
+  if (!Array.isArray(nextLanes) || !nextLanes.length) return;
+  try {
+    if (S) { S.lanes = nextLanes; if (S.settings?.board) S.settings.board.lanes = nextLanes; }
+    if (cfg?.board) cfg.board.lanes = nextLanes;
+    renderBoard();
+    rerender();
+    const r = await api('/api/lanes/reorder', { lanes: nextLanes });
+    if (S) { S.lanes = r.lanes; if (S.settings?.board) S.settings.board.lanes = r.lanes; }
+    if (cfg?.board) cfg.board.lanes = r.lanes;
+    renderBoard();
+    rerender();
+  } catch (e) {
+    toast(e.message, true);
+    poll(true);
+  }
+}
+
+async function sendCardMessage(key, body, toastMsg = 'Sent to agent') {
   if (!key) return;
   try {
     await api('/api/send', { key, ...body });
-    toast('Sent to agent');
+    toast(toastMsg);
     setTimeout(() => poll(true), 200);
   } catch (e) {
     toast(e.message, true);
@@ -1063,8 +1108,11 @@ function paneHerder() {
 function paneBoard() {
   const lanes = lanesOf();
   const canRemove = lanes.length > 1;
-  const laneRows = lanes.map((l) => row(esc(laneLabel(l)), `<code>${esc(l)}</code>`,
-    canRemove ? `<button class="btn" data-act="lane-remove" data-lane="${esc(l)}">Remove</button>` : '<span class="sub">Default</span>'));
+  const laneRows = lanes.map((l, idx) => row(esc(laneLabel(l)), `<code>${esc(l)}</code>`,
+    `<span class="lane-order-btns">
+      ${lanes.length > 1 ? `<button class="btn" data-act="lane-order" data-lane="${esc(l)}" data-dir="-1" ${idx === 0 ? 'disabled' : ''} title="Move lane left / up" aria-label="Move ${esc(laneLabel(l))} earlier">↑</button><button class="btn" data-act="lane-order" data-lane="${esc(l)}" data-dir="1" ${idx === lanes.length - 1 ? 'disabled' : ''} title="Move lane right / down" aria-label="Move ${esc(laneLabel(l))} later">↓</button>` : ''}
+      ${canRemove ? `<button class="btn" data-act="lane-remove" data-lane="${esc(l)}">Remove</button>` : '<span class="sub">Default</span>'}
+    </span>`));
   laneRows.push(`<div class="row col"><div style="display:flex;gap:6px"><input class="field wide" id="settingsNewLane" placeholder="Add a lane (e.g. testing, staging)…" maxlength="40" autocomplete="off"><button class="btn primary" data-act="settings-lane-add">Add lane</button></div><div class="note">Sessions can also move themselves with <code>sheepdog lane &lt;name&gt;</code>, <code>POST /api/lanes/move</code>, or <code>[sheepdog:lane=&lt;name&gt;]</code>.</div></div>`);
   return `<div class="pane-head">Board</div>
     ${group('Lanes', laneRows)}
@@ -1540,6 +1588,29 @@ const actions = {
     saveCollapsedCards();
     renderBoard();
   },
+  'card-move-lane': (el) => {
+    const k = el.dataset.cardKey;
+    const lane = el.dataset.lane;
+    if (!k || !lane) return;
+    moveSessionToLane(k, lane);
+  },
+  'card-notify-pr': (el) => {
+    const k = el.dataset.key;
+    if (!k || el.disabled) return;
+    const cmd = el.dataset.kind === 'codex' ? '$notify-pr-reviews' : '/notify-pr-reviews';
+    sendCardMessage(k, { text: cmd }, `Sent ${cmd}`);
+  },
+  'lane-order': async (el) => {
+    const name = el.dataset.lane;
+    const dir = Number(el.dataset.dir);
+    if (!name || !dir) return;
+    const lanes = [...lanesOf()];
+    const idx = lanes.findIndex((l) => normLane(l) === normLane(name));
+    const targetIdx = idx + dir;
+    if (idx === -1 || targetIdx < 0 || targetIdx >= lanes.length) return;
+    [lanes[idx], lanes[targetIdx]] = [lanes[targetIdx], lanes[idx]];
+    await reorderLanesUi(lanes);
+  },
   'card-key': (el) => {
     const k = el.dataset.key;
     if (!k) return;
@@ -1928,12 +1999,31 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-// Drag-and-drop session cards onto Lane-picker pills
+// Drag-and-drop: reorder lane pills or drop session cards onto lane pills
 let draggedCardKey = '';
+let draggedLane = '';
+function clearLaneDropClasses() {
+  for (const el of document.querySelectorAll('.lane-pill.drop-over, .lane-pill.drop-before, .lane-pill.drop-after, .lane-pill.dragging')) {
+    el.classList.remove('drop-over', 'drop-before', 'drop-after', 'dragging');
+  }
+}
 document.addEventListener('dragstart', (e) => {
+  if (e.target.closest?.('.lane-del')) { e.preventDefault(); return; }
+  const lanePill = e.target.closest?.('[data-drag-lane]');
+  if (lanePill) {
+    draggedLane = lanePill.dataset.dragLane;
+    draggedCardKey = '';
+    lanePill.classList.add('dragging');
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', `lane:${draggedLane}`);
+    }
+    return;
+  }
   const band = e.target.closest?.('[data-drag-key]');
   if (!band) return;
   draggedCardKey = band.dataset.dragKey;
+  draggedLane = '';
   if (e.dataTransfer) {
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('text/plain', draggedCardKey);
@@ -1941,27 +2031,55 @@ document.addEventListener('dragstart', (e) => {
 });
 document.addEventListener('dragend', () => {
   draggedCardKey = '';
-  for (const el of document.querySelectorAll('.lane-pill.drop-over')) el.classList.remove('drop-over');
+  draggedLane = '';
+  clearLaneDropClasses();
 });
 document.addEventListener('dragover', (e) => {
   const pill = e.target.closest?.('[data-drop-lane]');
-  if (!pill || !draggedCardKey) return;
+  if (!pill) return;
+  if (draggedLane) {
+    if (normLane(pill.dataset.dropLane) === normLane(draggedLane)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+    const rect = pill.getBoundingClientRect();
+    const before = e.clientX < rect.left + rect.width / 2;
+    pill.classList.toggle('drop-before', before);
+    pill.classList.toggle('drop-after', !before);
+    return;
+  }
+  if (!draggedCardKey) return;
   e.preventDefault();
   if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
   pill.classList.add('drop-over');
 });
 document.addEventListener('dragleave', (e) => {
   const pill = e.target.closest?.('[data-drop-lane]');
-  if (pill && !pill.contains(e.relatedTarget)) pill.classList.remove('drop-over');
+  if (pill && !pill.contains(e.relatedTarget)) pill.classList.remove('drop-over', 'drop-before', 'drop-after');
 });
 document.addEventListener('drop', (e) => {
   const pill = e.target.closest?.('[data-drop-lane]');
   if (!pill) return;
   e.preventDefault();
-  pill.classList.remove('drop-over');
+  const targetLane = pill.dataset.dropLane;
+  const dropBefore = pill.classList.contains('drop-before');
+  clearLaneDropClasses();
+  if (draggedLane && targetLane) {
+    const src = draggedLane;
+    draggedLane = '';
+    if (normLane(src) === normLane(targetLane)) return;
+    const lanes = [...lanesOf()];
+    const fromIdx = lanes.findIndex((l) => normLane(l) === normLane(src));
+    if (fromIdx === -1) return;
+    const [moved] = lanes.splice(fromIdx, 1);
+    const toIdx = lanes.findIndex((l) => normLane(l) === normLane(targetLane));
+    if (toIdx === -1) return;
+    lanes.splice(dropBefore ? toIdx : toIdx + 1, 0, moved);
+    reorderLanesUi(lanes);
+    return;
+  }
   const key = draggedCardKey || e.dataTransfer?.getData('text/plain');
   draggedCardKey = '';
-  if (key && pill.dataset.dropLane) moveSessionToLane(key, pill.dataset.dropLane);
+  if (key && !key.startsWith('lane:') && targetLane) moveSessionToLane(key, targetLane);
 });
 
 // ---------------------------------------------------------------- polling

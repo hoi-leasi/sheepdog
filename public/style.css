@@ -62,6 +62,12 @@ aside.prside { width: 264px; flex-shrink: 0; border-right: 1px solid var(--line)
 .lane-pill:hover { background: rgba(255,255,255,.09); }
 .lane-pill.on { background: rgba(10,132,255,.18); border-color: rgba(10,132,255,.55); }
 .lane-pill.drop-over { background: rgba(61,214,140,.22); border-color: var(--green); }
+.lane-pill[data-drag-lane] { cursor: grab; }
+.lane-pill.dragging { opacity: .45; }
+.lane-pill.drop-before { box-shadow: -3px 0 0 var(--blue); }
+.lane-pill.drop-after { box-shadow: 3px 0 0 var(--blue); }
+.lane-order-btns { display: inline-flex; align-items: center; gap: 4px; }
+.lane-order-btns .btn { min-width: 26px; padding: 0 7px; }
 .lane-btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 0; background: none; color: var(--text2); font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
 .lane-pill.on .lane-btn { color: #fff; }
 .lane-cnt { font: 600 11px/1 var(--mono); color: var(--text3); background: rgba(0,0,0,.25); padding: 2px 6px; border-radius: 999px; }
@@ -137,6 +143,7 @@ aside.prside { width: 264px; flex-shrink: 0; border-right: 1px solid var(--line)
 .card.collapsed .body { padding: 8px 14px; gap: 0; }
 .card.collapsed .prompt,
 .card.collapsed .card-screen,
+.card.collapsed .card-actions,
 .card.collapsed .card-reply { display: none; }
 .card.collapsed .title { font-size: 13.5px; }
 .body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
@@ -151,6 +158,11 @@ a.tk:hover { color: #fff; background: rgba(255,255,255,.18); }
 .card-screen { margin: 0; max-height: 220px; overflow: auto; background: #111216; border: 1px solid rgba(255,255,255,.09); border-radius: 8px; padding: 10px 12px; font: 12px/1.4 var(--mono); color: #DCDCE2; white-space: pre-wrap; overflow-wrap: anywhere; }
 .card-screen.full { max-height: 440px; white-space: pre; }
 .card-screen[hidden] { display: none; }
+.card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.card-actions .btn { height: 26px; padding: 0 10px; font-size: 12px; font-weight: 600; }
+.card-act-notify { margin-left: auto; border-color: rgba(10,132,255,.4); background: rgba(10,132,255,.14); color: var(--blue); }
+.card-act-notify:hover:not(:disabled) { background: rgba(10,132,255,.24); color: #fff; }
+.card-act-notify:disabled { opacity: .45; cursor: not-allowed; }
 .card-reply { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; border-top: 1px solid var(--line); }
 .card-keys { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
 .keys-lbl { font-size: 11px; color: var(--text3); margin-right: 4px; }

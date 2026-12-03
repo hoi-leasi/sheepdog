@@ -85,3 +85,28 @@ test('sessions default to misc, infer workflow commands, and support manual and 
   lanes.removeLane('qa');
   assert.equal(lanes.resolveAgentLane('local', a1), 'misc');
 });
+
+test('lanes can be reordered and adjacent lanes follow the configured order', () => {
+  cfg.resetConfig();
+  assert.deepEqual(lanes.adjacentLanes('planning'), { prev: null, next: 'implementing' });
+  assert.deepEqual(lanes.adjacentLanes('implementing'), { prev: 'planning', next: 'review' });
+  assert.deepEqual(lanes.adjacentLanes('review'), { prev: 'implementing', next: 'misc' });
+  assert.deepEqual(lanes.adjacentLanes('misc'), { prev: 'review', next: null });
+
+  const reordered = lanes.reorderLanes(['MISC', 'planning', 'review', 'implementing']);
+  assert.deepEqual(reordered, ['misc', 'planning', 'review', 'implementing']);
+  assert.deepEqual(lanes.adjacentLanes('planning'), { prev: 'misc', next: 'review' });
+  assert.deepEqual(lanes.adjacentLanes('review'), { prev: 'planning', next: 'implementing' });
+  assert.deepEqual(lanes.adjacentLanes('implementing'), { prev: 'review', next: null });
+
+  // invalid reorders are rejected
+  assert.throws(() => lanes.reorderLanes('not-an-array'), /Expected an array/);
+  assert.throws(() => lanes.reorderLanes(['planning', 'review']), /include every existing lane/);
+  assert.throws(() => lanes.reorderLanes(['planning', 'planning', 'review', 'misc']), /Duplicate lane/);
+  assert.throws(() => lanes.reorderLanes(['planning', 'unknown', 'review', 'misc']), /Unknown lane/);
+
+  cfg.patchConfig({ 'board.lanes': ['only'] });
+  assert.deepEqual(lanes.adjacentLanes('only'), { prev: null, next: null });
+
+  cfg.resetConfig();
+});
