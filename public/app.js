@@ -112,9 +112,14 @@ function showIdleOf(s = S) {
   return !!(s?.settings?.board?.showIdle ?? cfg?.board?.showIdle ?? false);
 }
 
+function showNoRelayOf(s = S) {
+  return !!(s?.settings?.board?.showNoRelay ?? cfg?.board?.showNoRelay ?? false);
+}
+
 function boardAgentsOf(s = S) {
-  const all = agentsOf(s);
-  return showIdleOf(s) ? all : all.filter((a) => a.status !== 'idle');
+  const showIdle = showIdleOf(s);
+  const showNoRelay = showNoRelayOf(s);
+  return agentsOf(s).filter((a) => (showIdle || a.status !== 'idle') && (showNoRelay || a.canReply));
 }
 
 function ticketHtml(t) {
@@ -245,8 +250,10 @@ function lanePickerHtml(agents) {
 
 function renderBoard() {
   const allAgents = agentsOf(S);
-  const agents = showIdleOf(S) ? allAgents : allAgents.filter((a) => a.status !== 'idle');
-  const hiddenIdle = allAgents.length - agents.length;
+  const showIdle = showIdleOf(S);
+  const showNoRelay = showNoRelayOf(S);
+  const agents = allAgents.filter((a) => (showIdle || a.status !== 'idle') && (showNoRelay || a.canReply));
+  const hiddenCount = allAgents.length - agents.length;
   const board = $('board');
   const down = S.hosts.filter((h) => h.enabled && h.error && !h.ok);
   let banner = down.length ? `<div class="banner">Can't reach ${down.map((h) => `<b>${esc(h.name)}</b>`).join(', ')}: ${esc(down[0].error)}${fixHtml(down[0].fix)} <a href="#" data-act="settings" data-pane="access">Check access…</a></div>` : '';
@@ -274,7 +281,21 @@ function renderBoard() {
     return;
   }
   if (!agents.length) {
-    contentEl.innerHTML = `<div class="empty lane-empty"><b>No active sessions.</b><div>${hiddenIdle} idle session${hiddenIdle === 1 ? ' is' : 's are'} hidden. You can turn idle sessions back on in Settings › Board.</div><button class="btn solid" data-act="show-idle">Show idle sessions (${hiddenIdle})</button></div>`;
+    const parts = [];
+    if (!showIdle) {
+      const n = allAgents.filter((a) => a.status === 'idle').length;
+      if (n) parts.push(`${n} idle`);
+    }
+    if (!showNoRelay) {
+      const n = allAgents.filter((a) => !a.canReply).length;
+      if (n) parts.push(`${n} without direct terminal relay`);
+    }
+    const reason = parts.length ? ` (${parts.join(', ')})` : '';
+    const btns = [
+      !showIdle && allAgents.some((a) => a.status === 'idle') ? '<button class="btn solid" data-act="show-idle">Show idle sessions</button>' : '',
+      !showNoRelay && allAgents.some((a) => !a.canReply) ? '<button class="btn solid" data-act="show-no-relay">Show sessions without relay</button>' : '',
+    ].filter(Boolean).join(' ');
+    contentEl.innerHTML = `<div class="empty lane-empty"><b>No active sessions.</b><div>${hiddenCount} session${hiddenCount === 1 ? ' is' : 's are'} hidden${reason}. You can turn them back on in Settings › Board.</div><div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">${btns}</div></div>`;
     alertOn(allAgents);
     return;
   }
@@ -1023,6 +1044,7 @@ function paneBoard() {
     ${group('Layout', [
       row('Density', 'Compact hides the prompt and the machine line', select('board.density', [['auto', 'Automatic (compact above 10 agents)'], ['comfortable', 'Comfortable'], ['compact', 'Compact']])),
       row('Show idle sessions', `Sessions idle for ${cfg.idleMinutes} min or more are hidden when off`, toggle('board.showIdle')),
+      row('Show sessions without direct terminal relay', 'Sessions without an active tmux session or terminal tab attached are hidden when off', toggle('board.showNoRelay')),
       row('PR review sidebar', 'Hidden below 640px', toggle('board.showPrs')),
       row('Review sidebar source', 'Slack: posts in your review channel, 👀 and ✅. GitHub: open PRs in your repositories and their reviews (no Slack needed). Automatic uses Slack once a channel is picked.', select('reviews.source', [['auto', 'Automatic'], ['slack', 'Slack channel'], ['github', 'GitHub']])),
       row('Today strip', 'Your PRs, reviews given, reply time, agent hours and streak at the top', toggle('board.showToday')),
@@ -1504,6 +1526,12 @@ const actions = {
   'show-idle': async () => {
     await setConfig({ 'board.showIdle': true });
     if (S?.settings?.board) S.settings.board.showIdle = true;
+    renderBoard();
+    rerender();
+  },
+  'show-no-relay': async () => {
+    await setConfig({ 'board.showNoRelay': true });
+    if (S?.settings?.board) S.settings.board.showNoRelay = true;
     renderBoard();
     rerender();
   },

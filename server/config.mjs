@@ -25,7 +25,7 @@ export const DEFAULTS = {
     prNudgeHours: 4, // a teammate's PR has had no reviewer this long (0 = off)
     prRequested: true, // someone asked you to review (GitHub review source)
   },
-  board: { density: 'comfortable', showPrs: true, showToday: true, showIdle: false, herder: false, lanes: ['planning', 'implementing', 'review', 'misc'] },
+  board: { density: 'comfortable', showPrs: true, showToday: true, showIdle: false, showNoRelay: false, herder: false, lanes: ['planning', 'implementing', 'review', 'misc'] },
   // where the PR review sidebar comes from: auto = the Slack channel if one is set up, else GitHub (when repos are picked)
   reviews: { source: 'auto' }, // auto | slack | github
   tickets: { pattern: '\\b[A-Z][A-Z0-9]{1,9}-\\d+\\b', link: '', suggestDismissed: false },
@@ -118,7 +118,7 @@ const EDITABLE = {
   'alerts.alertAfterSeconds': 'number', 'alerts.quietHours.enabled': 'boolean',
   'alerts.quietHours.start': 'time', 'alerts.quietHours.end': 'time',
   'alerts.prReview': 'boolean', 'alerts.prApproved': 'boolean', 'alerts.prNudgeHours': 'number', 'alerts.prRequested': 'boolean', 'reviews.source': ['auto', 'slack', 'github'], 'herder.model': 'string', 'herder.confirmSends': 'boolean', 'board.herder': 'boolean',
-  'board.density': ['auto', 'comfortable', 'compact'], 'board.showPrs': 'boolean', 'board.showToday': 'boolean', 'board.showIdle': 'boolean', 'board.lanes': 'lanes',
+  'board.density': ['auto', 'comfortable', 'compact'], 'board.showPrs': 'boolean', 'board.showToday': 'boolean', 'board.showIdle': 'boolean', 'board.showNoRelay': 'boolean', 'board.lanes': 'lanes',
   'tickets.pattern': 'regex', 'tickets.link': 'string', 'tickets.suggestDismissed': 'boolean',
   'github.branches': 'strings', 'github.clientId': 'string',
   'slack.channelId': 'string', 'slack.channelName': 'string', 'slack.reviewing': 'emojis', 'slack.approved': 'emojis',

@@ -17,13 +17,16 @@ test('defaults are generic', () => {
   assert.equal(c.slack.channelId, '');
   assert.equal(c.hosts.length, 1);
   assert.equal(c.board.showIdle, false);
+  assert.equal(c.board.showNoRelay, false);
 });
 
 test('patch validates keys and values', () => {
-  cfg.patchConfig({ 'alerts.sound': 'Ding', idleMinutes: 15, 'tickets.pattern': 'ABC-\\d+', 'board.showIdle': true });
+  cfg.patchConfig({ 'alerts.sound': 'Ding', idleMinutes: 15, 'tickets.pattern': 'ABC-\\d+', 'board.showIdle': true, 'board.showNoRelay': true });
   assert.equal(cfg.getConfig().alerts.sound, 'Ding');
   assert.equal(cfg.getConfig().board.showIdle, true);
+  assert.equal(cfg.getConfig().board.showNoRelay, true);
   assert.throws(() => cfg.patchConfig({ 'board.showIdle': 'yes' }), /Invalid/);
+  assert.throws(() => cfg.patchConfig({ 'board.showNoRelay': 'yes' }), /Invalid/);
   assert.throws(() => cfg.patchConfig({ 'github.token': 'x' }), /cannot be changed/);
   assert.throws(() => cfg.patchConfig({ 'alerts.sound': 'Moo' }), /Invalid/);
   assert.throws(() => cfg.patchConfig({ 'tickets.pattern': '(' }), /Invalid/);
