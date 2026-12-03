@@ -14,6 +14,7 @@ import * as gh from './github.mjs';
 import * as sl from './slack.mjs';
 import * as history from './history.mjs';
 import { suggest as suggestTickets } from './tickets.mjs';
+import { getLanes, addLane, removeLane, resolveAgentLane, moveAgentLane } from './lanes.mjs';
 import { DEFAULTS } from './config.mjs';
 import { log, loop, run } from './util.mjs';
 
@@ -79,6 +80,7 @@ function numberAgents(keys) {
 
 function boardState() {
   const c = getConfig();
+  const lanes = getLanes(c);
   const hosts = c.hosts.map((h) => {
     const s = hostState.get(h.id) || {};
     const agents = (s.agents || []).map((a) => ({
@@ -87,6 +89,7 @@ function boardState() {
       focusVia: a.pid ? focusVia(`${h.id}:${a.pid}`) : null,
       canReply: !!a.pid && canReply(`${h.id}:${a.pid}`),
       question: a.screen ? questionOf(a.screen, 24) : null,
+      lane: (a.headless || a.parent) ? null : resolveAgentLane(h.id, a, lanes),
     }));
     return { id: h.id, name: h.name, type: h.type, enabled: h.enabled, ok: !!s.ok, at: s.at || 0, error: s.error || null, fix: s.fix || null,
       hostname: s.host, ncpu: s.ncpu, load: s.load, mem: s.mem, disk: s.disk, now: s.now, agents };
@@ -98,7 +101,7 @@ function boardState() {
   const nos = numberAgents([...keep, ...hosts.flatMap((h) => shown(h).map((a) => `${h.id}:${a.pid}`))]);
   for (const h of hosts) for (const a of shown(h)) a.no = nos[`${h.id}:${a.pid}`];
   return {
-    now: Date.now(), setupComplete: c.setupComplete, hosts,
+    now: Date.now(), setupComplete: c.setupComplete, hosts, lanes,
     github: { connected: c.github.auth !== 'none', ok: gh.github.ok, at: gh.github.at, error: gh.github.error, viewer: gh.github.viewer,
       branchNames: c.github.branches, branches: gh.github.branches },
     slack: { connected: !!c.slack.token, channel: c.slack.channelName, ok: sl.slack.ok, at: sl.slack.at, error: sl.slack.error, prs: sl.slack.prs },
@@ -107,7 +110,7 @@ function boardState() {
     events: sl.prEvents,
     cmuxBlocked,
     today: c.board.showToday ? history.today(reviewMe(c)) : null,
-    settings: { idleMinutes: c.idleMinutes, alerts: c.alerts, board: c.board, ticketLink: c.tickets.link },
+    settings: { idleMinutes: c.idleMinutes, alerts: c.alerts, board: { ...c.board, lanes }, ticketLink: c.tickets.link },
     ticketSuggestion: ticketSuggestion(),
   };
 }
@@ -123,7 +126,7 @@ function herderAgents() {
     const minutes = Math.max(0, Math.round((Date.now() / 1000 - since) / 60));
     const state = a.state === 'working' ? 'working' : minutes >= c.idleMinutes ? 'idle' : 'your_turn';
     out.push({ id: a.ticket || `agent ${a.no}`, key, agent_no: a.no, ticket: a.ticket || null, title: a.title || null, machine: h.name, kind: a.kind, state, minutes_in_state: minutes,
-      repo: a.repo || null, last_prompt: a.prompt || null, can_read_chat: !!a.canReply });
+      lane: a.lane || null, repo: a.repo || null, last_prompt: a.prompt || null, can_read_chat: !!a.canReply });
   }
   return out;
 }
@@ -138,6 +141,13 @@ const routes = {
   'GET /api/config': () => publicConfig(),
   'POST /api/config': (b) => { patchConfig(b); ticketCache.at = 0; if ('reviews.source' in b) { refreshGithubReviews(); sl.refreshSlack(); } return publicConfig(); },
   'POST /api/reset': async () => { await sl.disconnect(); resetConfig(); gh.disconnect(); return publicConfig(); },
+
+  // lanes
+  'GET /api/lanes': () => ({ lanes: getLanes() }),
+  'POST /api/lanes/add': (b) => ({ lanes: addLane(b.name ?? b.lane) }),
+  'POST /api/lanes/remove': (b) => ({ lanes: removeLane(b.name ?? b.lane) }),
+  'POST /api/lanes/move': (b) => moveAgentLane(b, b.lane, { by: b.by === 'agent' ? 'agent' : 'user' }),
+  'POST /api/lane': (b) => moveAgentLane(b, b.lane, { by: b.by || 'agent' }),
 
   // statistics
   'GET /api/stats': (_, q) => history.stats(q.get('days') === 'yesterday' ? -1 : Number(q.get('days')) || 7),

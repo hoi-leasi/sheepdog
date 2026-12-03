@@ -25,6 +25,8 @@ WORKING_WINDOW = 20  # seconds since last log write that still counts as "workin
 # or the context has already grown past 200k (then it must be a 1M window).
 CLAUDE_WINDOW = int(os.environ.get("CLAUDE_CONTEXT_WINDOW", "200000"))
 TOKEN_CACHE = os.path.join(HOME, ".cache", "sheepdog", "claude-tokens.json")
+LANE_CACHE = os.path.join(HOME, ".cache", "sheepdog", "lanes.json")
+LANE_MARKER_RE = re.compile(r"(?:\[sheepdog:lane=|\[\[lane:|\[lane:|SHEEPDOG_LANE=)([A-Za-z0-9 _./-]+?)(?:\]\]|\]|(?=\s|$))", re.I)
 _token_cache = None
 CTX_KEYS = ("tokens", "contextTokens", "contextWindow", "contextPct")
 
@@ -747,6 +749,62 @@ def host_stats():
     return st
 
 
+def load_lane_cache():
+    try:
+        with open(LANE_CACHE) as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def detect_self_lane(a, lanes_map):
+    best_lane, best_at = None, 0.0
+    cands = []
+    if a.get("sessionId"):
+        cands.extend((f"sid:{a['sessionId']}", str(a["sessionId"])))
+    if a.get("pid"):
+        cands.extend((f"pid:{a['pid']}", str(a["pid"])))
+    tm_pane = (a.get("tmux") or {}).get("pane")
+    if tm_pane:
+        cands.append(f"pane:{tm_pane}")
+    cwd = (a.get("cwd") or "").rstrip("/")
+    if cwd:
+        cands.append(f"cwd:{cwd}")
+    for k in cands:
+        v = lanes_map.get(k)
+        if isinstance(v, dict) and v.get("lane"):
+            at = float(v.get("at") or 0.0)
+            if at >= best_at:
+                best_lane, best_at = str(v["lane"]).strip(), at
+        elif isinstance(v, str) and v.strip():
+            if best_at == 0.0:
+                best_lane = v.strip()
+    if cwd:
+        dot_lane = os.path.join(cwd, ".sheepdog-lane")
+        try:
+            mt = os.path.getmtime(dot_lane)
+            if mt >= best_at:
+                with open(dot_lane) as f:
+                    first = f.readline().strip()
+                if first:
+                    best_lane, best_at = first, mt
+        except OSError:
+            pass
+    for txt in (a.get("title"), a.get("prompt"), a.get("screen")):
+        if not txt:
+            continue
+        matches = LANE_MARKER_RE.findall(str(txt))
+        if matches:
+            ts = float(a.get("lastActivity") or a.get("started") or NOW)
+            if ts >= best_at:
+                best_lane, best_at = matches[-1].strip(), ts
+    if best_lane:
+        a["selfLane"] = best_lane
+        if best_at > 0:
+            a["selfLaneAt"] = best_at
+
+
 # ---------------------------------------------------------------- main
 def main():
     procs = list_procs()
@@ -826,6 +884,7 @@ def main():
                                                               "lastActivity", "originator") + CTX_KEYS if k in r}))
 
     tmux_by_tty = tmux_panes_by_tty() if result else {}
+    lanes_map = load_lane_cache() if result else {}
     for a in result:
         a["where"] = short_path(a.get("cwd"))
         a["repo"] = os.path.basename(a["cwd"]) if a.get("cwd") else None
@@ -838,6 +897,8 @@ def main():
                     a["screen"] = scr
                 if not a.get("title") and tm.get("session"):
                     a["title"] = tm["session"]
+        if not a.get("parent") and not a.get("headless"):
+            detect_self_lane(a, lanes_map)
 
     sessions = [{k: r[k] for k in ("sessionId", "title", "prompt", "state", "stateSince", "lastActivity", "started", "cwd")
                  + CTX_KEYS if k in r}
