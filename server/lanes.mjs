@@ -54,6 +54,34 @@ export function removeLane(name) {
   return getLanes();
 }
 
+export function reorderLanes(order) {
+  if (!Array.isArray(order)) throw new Error('Expected an array of lanes');
+  const current = getLanes();
+  if (order.length !== current.length) throw new Error('Lane reorder must include every existing lane');
+  const seen = new Set();
+  const next = [];
+  for (const name of order) {
+    const target = matchLane(name, current);
+    if (!target) throw new Error(`Unknown lane "${name}"`);
+    const key = normLane(target);
+    if (seen.has(key)) throw new Error(`Duplicate lane "${target}"`);
+    seen.add(key);
+    next.push(target);
+  }
+  updateConfig((c) => { c.board.lanes = next; });
+  return getLanes();
+}
+
+export function adjacentLanes(currentLane, lanes = getLanes()) {
+  if (!Array.isArray(lanes) || lanes.length <= 1) return { prev: null, next: null };
+  const idx = lanes.findIndex((l) => normLane(l) === normLane(currentLane));
+  if (idx === -1) return { prev: null, next: null };
+  return {
+    prev: idx > 0 ? lanes[idx - 1] : null,
+    next: idx < lanes.length - 1 ? lanes[idx + 1] : null,
+  };
+}
+
 // Extract explicit in-band lane markers like [sheepdog:lane=review], [[lane:review]], [lane:review], or SHEEPDOG_LANE=review.
 const MARKER_RE = /(?:\[sheepdog:lane=|\[\[lane:|\[lane:|SHEEPDOG_LANE=)([A-Za-z0-9 _./-]+?)(?:\]\]|\]|(?=\s|$))/gi;
 export function extractLaneMarker(...texts) {

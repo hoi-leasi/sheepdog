@@ -14,7 +14,7 @@ import * as gh from './github.mjs';
 import * as sl from './slack.mjs';
 import * as history from './history.mjs';
 import { suggest as suggestTickets } from './tickets.mjs';
-import { getLanes, addLane, removeLane, resolveAgentLane, moveAgentLane } from './lanes.mjs';
+import { getLanes, addLane, removeLane, reorderLanes, resolveAgentLane, moveAgentLane } from './lanes.mjs';
 import { DEFAULTS } from './config.mjs';
 import { log, loop, run } from './util.mjs';
 
@@ -151,6 +151,7 @@ const routes = {
   'GET /api/lanes': () => ({ lanes: getLanes() }),
   'POST /api/lanes/add': (b) => ({ lanes: addLane(b.name ?? b.lane) }),
   'POST /api/lanes/remove': (b) => ({ lanes: removeLane(b.name ?? b.lane) }),
+  'POST /api/lanes/reorder': (b) => ({ lanes: reorderLanes(b.lanes) }),
   'POST /api/lanes/move': (b) => moveAgentLane(b, b.lane, { by: b.by === 'agent' ? 'agent' : 'user' }),
   'POST /api/lane': (b) => moveAgentLane(b, b.lane, { by: b.by || 'agent' }),
 
