@@ -205,8 +205,8 @@ def tmux_client_pids(env):
     if not session:
         return []
     clients = []
-    for line in run(base + ["list-clients", "-F", "#{client_pid}\t#{client_session}\t#{client_activity}"]).splitlines():
-        p = line.split("\t")
+    for line in run(base + ["list-clients", "-F", "#{client_pid}|#{client_session}|#{client_activity}"]).splitlines():
+        p = line.split("|", 2)
         if len(p) == 3 and p[1] == session:
             try:
                 clients.append((int(p[2] or 0), int(p[0])))
@@ -229,9 +229,9 @@ def tmux_panes_by_tty():
     seen = set()
     for sock in socks:
         cmd = [TMUX_BIN, "-S", sock] if sock else [TMUX_BIN]
-        out = run(cmd + ["list-panes", "-a", "-F", "#{pane_tty}\t#{socket_path}\t#{pane_id}\t#{session_name}"])
+        out = run(cmd + ["list-panes", "-a", "-F", "#{pane_tty}|#{socket_path}|#{pane_id}|#{session_name}"])
         for line in out.splitlines():
-            parts = line.split("\t")
+            parts = line.split("|", 3)
             if len(parts) != 4:
                 continue
             tty, spath, pid_str, sess = parts

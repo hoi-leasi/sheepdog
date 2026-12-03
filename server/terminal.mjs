@@ -163,8 +163,8 @@ async function tmuxClientPids(sock, pane) {
   const base = ['-S', sock];
   const session = (await run(TMUX_BIN, [...base, 'display-message', '-p', '-t', pane, '#{session_name}'], { timeout: 3000 }).catch(() => '')).trim();
   if (!session) return [];
-  const out = await run(TMUX_BIN, [...base, 'list-clients', '-F', '#{client_pid}\t#{client_session}\t#{client_activity}'], { timeout: 3000 }).catch(() => '');
-  return out.split('\n').map((l) => l.split('\t')).filter((p) => p.length === 3 && p[1] === session)
+  const out = await run(TMUX_BIN, [...base, 'list-clients', '-F', '#{client_pid}|#{client_session}|#{client_activity}'], { timeout: 3000 }).catch(() => '');
+  return out.split('\n').map((l) => l.split('|')).filter((p) => p.length === 3 && p[1] === session)
     .sort((a, b) => Number(b[2]) - Number(a[2])).map((p) => Number(p[0]));
 }
 
@@ -240,16 +240,18 @@ async function localTmuxPanes() {
   const sockets = [];
   try { for (const f of (await import('node:fs')).readdirSync(dir)) sockets.push(path.join(dir, f)); } catch {}
   for (const sock of sockets) {
-    const list = await run(TMUX_BIN, ['-S', sock, 'list-panes', '-a', '-F', '#{pane_pid}\t#{session_name}'], { timeout: 3000 }).catch(() => '');
+    const list = await run(TMUX_BIN, ['-S', sock, 'list-panes', '-a', '-F', '#{pane_pid}|#{session_name}'], { timeout: 3000 }).catch(() => '');
     if (!list) continue;
-    const clients = await run(TMUX_BIN, ['-S', sock, 'list-clients', '-F', '#{client_pid}\t#{client_session}\t#{client_activity}'], { timeout: 3000 }).catch(() => '');
+    const clients = await run(TMUX_BIN, ['-S', sock, 'list-clients', '-F', '#{client_pid}|#{client_session}|#{client_activity}'], { timeout: 3000 }).catch(() => '');
     const bySession = new Map();
     for (const l of clients.split('\n')) {
-      const [pid, sess, act] = l.split('\t');
+      const [pid, sess, act] = l.split('|');
       if (pid && sess) (bySession.get(sess) || bySession.set(sess, []).get(sess)).push([Number(act) || 0, Number(pid)]);
     }
     for (const l of list.split('\n')) {
-      const [pid, sess] = l.split('\t');
+      const idx = l.indexOf('|');
+      const pid = idx > 0 ? l.slice(0, idx) : '';
+      const sess = idx > 0 ? l.slice(idx + 1) : '';
       if (pid && sess) panes.set(Number(pid), (bySession.get(sess) || []).sort((a, b) => b[0] - a[0]).map((x) => x[1]));
     }
   }

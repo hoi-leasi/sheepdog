@@ -130,3 +130,11 @@ test('manageSession adopts unmanaged sessions into tmux and killSession stops ma
   assert.equal(killCalls[0].sessionName, 'claude/sheepdog-ok');
   await assert.rejects(() => sessions.killSession({ key: 'local:4242' }), /not running in a Sheepdog-managed terminal/);
 });
+
+test('probe.py and terminal.mjs use printable delimiter in tmux -F (safe under LC_ALL=C / SSH)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const probeSrc = readFileSync(new URL('../server/probe.py', import.meta.url), 'utf8');
+  const termSrc = readFileSync(new URL('../server/terminal.mjs', import.meta.url), 'utf8');
+  assert.doesNotMatch(probeSrc, /"-F",\s*"[^"]*\\t/);
+  assert.doesNotMatch(termSrc, /'-F',\s*'[^']*\\t/);
+});
