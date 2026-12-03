@@ -28,3 +28,6 @@ export function loop(fn, ms) {
 }
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Single-quote a string for safe evaluation by a POSIX remote shell (e.g. ssh). */
+export const shellQuote = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;

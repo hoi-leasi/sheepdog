@@ -8,6 +8,7 @@ const dir = mkdtempSync(path.join(os.tmpdir(), 'sheepdog-sessions-'));
 process.env.SHEEPDOG_CONFIG_DIR = dir;
 const cfg = await import('../server/config.mjs');
 const sessions = await import('../server/sessions.mjs');
+const { run, shellQuote } = await import('../server/util.mjs');
 
 test('session name normalization and prefixing', () => {
   assert.equal(sessions.buildSessionName('RV 123', 'leasi'), 'agy/leasi-rv-123');
@@ -58,4 +59,15 @@ test('addSession spawns via runner and remembers last workspace and host', async
 
   assert.equal(cfg.getConfig().sessions.lastWorkspace, 'sheepdog');
   assert.equal(cfg.getConfig().sessions.lastHostId, 'local');
+});
+
+test('shellQuote safely passes SPAWN_TMUX_PY through a POSIX/zsh remote shell', async () => {
+  const quoted = shellQuote(sessions.SPAWN_TMUX_PY);
+  assert.ok(quoted.startsWith("'") && quoted.endsWith("'"));
+
+  const payload = JSON.stringify({ sessionName: 'agy/test', workspacePath: '/nonexistent-sheepdog-ws-check' });
+  const out = await run('sh', ['-c', `python3 -c ${quoted}`], { input: payload, timeout: 10000 });
+  const parsed = JSON.parse(out.trim());
+  assert.equal(parsed.ok, false);
+  assert.match(parsed.error, /Workspace folder not found/);
 });

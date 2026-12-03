@@ -1,7 +1,7 @@
 // Spawn a new managed Gemini (agy) tmux session in a configured workspace, locally or over SSH.
 import { getConfig, updateConfig, DEFAULTS } from './config.mjs';
 import { localPython, NO_PYTHON, SSH_OPTS, validSshTarget } from './hosts.mjs';
-import { run, log } from './util.mjs';
+import { run, log, shellQuote } from './util.mjs';
 
 export function normalizeSessionSlug(rawName) {
   const trimmed = String(rawName || '').trim();
@@ -59,7 +59,7 @@ export function resolveTargetHost(hostId, cfg = getConfig(), platform = process.
   return enabled[0];
 }
 
-const SPAWN_TMUX_PY = `
+export const SPAWN_TMUX_PY = `
 import json, os, shlex, subprocess, sys, time
 req = json.loads(sys.stdin.read())
 name = req["sessionName"]
@@ -93,7 +93,7 @@ async function defaultSpawnRunner(host, payload) {
     out = await run(py, ['-c', SPAWN_TMUX_PY], { input, timeout: 10000 });
   } else {
     if (!validSshTarget(host.ssh)) throw new Error('Invalid SSH host');
-    out = await run('ssh', [...SSH_OPTS, host.ssh, 'python3', '-c', SPAWN_TMUX_PY], { input, timeout: 15000 });
+    out = await run('ssh', [...SSH_OPTS, host.ssh, 'python3', '-c', shellQuote(SPAWN_TMUX_PY)], { input, timeout: 15000 });
   }
   let parsed;
   try {

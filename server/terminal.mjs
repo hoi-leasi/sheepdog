@@ -12,7 +12,7 @@ import path from 'node:path';
 import { existsSync, readFileSync } from 'node:fs';
 import { getConfig, getState, saveStateSoon } from './config.mjs';
 import { hostState, tabTitles, SSH_OPTS, validSshTarget } from './hosts.mjs';
-import { run, log } from './util.mjs';
+import { run, log, shellQuote } from './util.mjs';
 
 const IS_MAC = process.platform === 'darwin';
 // cmux can live in /Applications or ~/Applications
@@ -477,7 +477,7 @@ async function runTmux(ah, payload) {
     return text || agent.screen || '';
   }
   if (!validSshTarget(host.ssh)) throw new Error('Invalid SSH host');
-  const out = await run('ssh', [...SSH_OPTS, host.ssh, 'python3', '-c', SSH_TMUX_PY], {
+  const out = await run('ssh', [...SSH_OPTS, host.ssh, 'python3', '-c', shellQuote(SSH_TMUX_PY)], {
     input: JSON.stringify({ socket: tm.socket, pane: tm.pane, ...payload }),
     timeout: 10000,
   });
