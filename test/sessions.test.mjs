@@ -95,8 +95,9 @@ test('addSession supports multiple agent kinds and remembers lastKind', async ()
   assert.equal(cfg.getConfig().sessions.lastKind, 'claude');
 });
 
-test('manageSession adopts unmanaged sessions into tmux and killSession stops managed ones', async () => {
+test('manageSession adopts unmanaged sessions into tmux and killSession stops both managed and unmanaged ones', async () => {
   cfg.resetConfig();
+  sessions.clearSessionHistory();
   hosts.hostState.set('local', {
     ok: true,
     agents: [
@@ -123,12 +124,128 @@ test('manageSession adopts unmanaged sessions into tmux and killSession stops ma
 
   const killCalls = [];
   const killed = await sessions.killSession(
-    { key: 'local:5252' },
-    { runner: async (host, payload) => { killCalls.push({ hostId: host.id, ...payload }); return { ok: true, sessionName: payload.sessionName }; } },
+    { key: 'local:5252', lane: 'implementing' },
+    { runner: async (host, payload) => { killCalls.push({ hostId: host.id, ...payload }); return { ok: true, sessionName: payload.sessionName, pid: payload.pid }; } },
   );
   assert.equal(killed.ok, true);
   assert.equal(killCalls[0].sessionName, 'claude/sheepdog-ok');
-  await assert.rejects(() => sessions.killSession({ key: 'local:4242' }), /not running in a Sheepdog-managed terminal/);
+  assert.equal(killCalls[0].pid, 5252);
+  assert.equal(killed.historyEntry.lane, 'implementing');
+  assert.equal(killed.historyEntry.sessionId, 'sess-xyz');
+  assert.equal(hosts.hostState.get('local').agents.some((a) => a.pid === 5252), false);
+  assert.equal(sessions.isRecentlyStopped('local', { pid: 5252, tmux: { session: 'claude/sheepdog-ok' } }), true);
+
+  const killedUnmanaged = await sessions.killSession(
+    { key: 'local:4242', lane: 'planning' },
+    { runner: async (host, payload) => { killCalls.push({ hostId: host.id, ...payload }); return { ok: true, sessionName: null, pid: payload.pid }; } },
+  );
+  assert.equal(killedUnmanaged.ok, true);
+  assert.equal(killCalls[1].sessionName, '');
+  assert.equal(killCalls[1].pid, 4242);
+  assert.equal(hosts.hostState.get('local').agents.length, 0);
+  assert.equal(sessions.listSessionHistory().length, 2);
+});
+
+test('resumeSession restarts a removed session on its host, restores lane, and removes it from history', async () => {
+  cfg.resetConfig();
+  sessions.clearSessionHistory();
+  cfg.updateConfig((c) => {
+    c.hosts.push({ id: 'ssh-vm', name: 'Dev VM', type: 'ssh', ssh: 'dev-vm', enabled: true });
+  });
+  hosts.hostState.set('ssh-vm', {
+    ok: true,
+    agents: [
+      {
+        pid: 9001,
+        kind: 'agy',
+        sessionId: 'conv-12345',
+        cwd: '/data/leasi',
+        repo: 'leasi-backend',
+        branch: 'feat/rv-500',
+        ticket: 'RV-500',
+        title: 'Build feature',
+        prompt: '/leasi-implement RV-500',
+        tmux: { session: 'agy/leasi-rv-500', pane: '%3' },
+      },
+    ],
+  });
+
+  const killed = await sessions.killSession(
+    { key: 'ssh-vm:9001', lane: 'implementing' },
+    { runner: async () => ({ ok: true, sessionName: 'agy/leasi-rv-500', pid: 9001 }) },
+  );
+  const histId = killed.historyEntry.id;
+  assert.equal(sessions.listSessionHistory().length, 1);
+
+  const spawnCalls = [];
+  const resumed = await sessions.resumeSession(
+    { id: histId },
+    {
+      runner: async (host, payload) => {
+        spawnCalls.push({ hostId: host.id, ...payload });
+        return { ok: true, sessionName: payload.sessionName };
+      },
+    },
+  );
+  assert.equal(resumed.ok, true);
+  assert.equal(resumed.hostId, 'ssh-vm');
+  assert.equal(resumed.sessionName, 'agy/leasi-rv-500');
+  assert.equal(spawnCalls.length, 1);
+  assert.equal(spawnCalls[0].workspacePath, '/data/leasi');
+  assert.equal(spawnCalls[0].kind, 'agy');
+  assert.equal(spawnCalls[0].resumeId, 'conv-12345');
+  assert.equal(spawnCalls[0].unique, true);
+  assert.equal(sessions.listSessionHistory().length, 0);
+  assert.equal(cfg.getState().agentLanes['ssh-vm:conv-12345'].lane, 'implementing');
+  assert.equal(sessions.isRecentlyStopped('ssh-vm', { tmux: { session: 'agy/leasi-rv-500' } }), false);
+
+  await assert.rejects(() => sessions.resumeSession({ id: 'missing-id' }), /not found in history/);
+});
+
+test('session history deduplicates by hostId+sessionId and supports remove and clear', () => {
+  sessions.clearSessionHistory();
+  const a = sessions.recordSessionHistory({ hostId: 'local', hostName: 'This Mac', kind: 'claude', sessionId: 's1', title: 'First' });
+  const b = sessions.recordSessionHistory({ hostId: 'local', hostName: 'This Mac', kind: 'claude', sessionId: 's1', title: 'Updated' });
+  const c = sessions.recordSessionHistory({ hostId: 'local', hostName: 'This Mac', kind: 'codex', sessionId: 's2', title: 'Second' });
+  assert.equal(sessions.listSessionHistory().length, 2);
+  assert.equal(sessions.listSessionHistory()[0].id, c.id);
+  assert.equal(sessions.listSessionHistory()[1].title, 'Updated');
+  assert.notEqual(a.id, b.id);
+
+  sessions.removeSessionHistory(c.id);
+  assert.equal(sessions.listSessionHistory().length, 1);
+
+  sessions.clearSessionHistory();
+  assert.equal(sessions.listSessionHistory().length, 0);
+});
+
+test('STOP_SESSION_PY stops a running process and succeeds if already exited', async () => {
+  const { spawn } = await import('node:child_process');
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' });
+  const quoted = shellQuote(sessions.STOP_SESSION_PY);
+  const out = await run('sh', ['-c', `python3 -c ${quoted}`], {
+    input: JSON.stringify({ sessionName: '', pid: child.pid }),
+    timeout: 10000,
+  });
+  const parsed = JSON.parse(out.trim());
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.pidStopped, true);
+
+  // Calling again on the already-exited PID should still succeed cleanly
+  const out2 = await run('sh', ['-c', `python3 -c ${quoted}`], {
+    input: JSON.stringify({ sessionName: '', pid: child.pid }),
+    timeout: 10000,
+  });
+  assert.equal(JSON.parse(out2.trim()).ok, true);
+});
+
+test('UI includes Stop & remove button and History tab with Resume action', async () => {
+  const { readFileSync } = await import('node:fs');
+  const appSrc = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  assert.match(appSrc, /Stop & remove/);
+  assert.match(appSrc, /HISTORY_LANE/);
+  assert.match(appSrc, /'history-resume'/);
+  assert.match(appSrc, /\/api\/sessions\/resume/);
 });
 
 test('probe.py and terminal.mjs use printable delimiter in tmux -F (safe under LC_ALL=C / SSH)', async () => {

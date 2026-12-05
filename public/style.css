@@ -83,7 +83,13 @@ aside.prside { width: 264px; flex-shrink: 0; border-right: 1px solid var(--line)
 .lane-add-btn:hover { border-color: rgba(255,255,255,.35); color: var(--text); background: rgba(255,255,255,.05); }
 .lane-add-form { display: flex; align-items: center; gap: 6px; }
 .lane-add-input { width: 140px; height: 28px; padding: 2px 8px; font-size: 12px; }
+.lane-sep { width: 1px; height: 18px; background: var(--line2); margin: 0 4px; flex-shrink: 0; }
 .lane-empty { min-height: 220px; }
+.history-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; max-width: 1120px; margin: 0 auto 12px; }
+.history-summary { font-size: 12.5px; color: var(--text2); font-weight: 600; }
+.history-grid { display: grid; grid-template-columns: 1fr; gap: 14px; align-items: start; max-width: 1120px; margin: 0 auto; }
+.history-band { cursor: default; }
+.history-meta { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11.5px; color: var(--text3); }
 
 /* ---------------------------------------------------------------- add session modal */
 .modal.add-session { max-width: 440px; }

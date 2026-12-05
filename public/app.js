@@ -131,6 +131,9 @@ function ticketHtml(t) {
 }
 
 const startingServers = new Set(); // focusKeys currently restarting Leasi backend/frontend servers
+const stoppingSessions = new Set(); // focusKeys currently being stopped & removed
+const resumingHistory = new Set(); // history entry ids currently being resumed
+const HISTORY_LANE = '__history__';
 const fullScreenCards = new Set(); // focusKey -> tall/full terminal height
 const cardScreenCache = new Map(); // focusKey -> last non-empty terminal screen text (non-tmux fallback)
 const cardTerminals = new Map(); // focusKey -> live embedded xterm.js terminal instance
@@ -429,7 +432,11 @@ function cardActionsHtml(a) {
     prev ? `<button class="btn solid card-act-lane" data-act="card-move-lane" data-card-key="${esc(a.key)}" data-lane="${esc(prev)}" title="Move session to ${esc(laneLabel(prev))}">← Move to ${esc(laneLabel(prev))}</button>` : '',
     next ? `<button class="btn solid card-act-lane" data-act="card-move-lane" data-card-key="${esc(a.key)}" data-lane="${esc(next)}" title="Move session to ${esc(laneLabel(next))}">Move to ${esc(laneLabel(next))} →</button>` : '',
   ].filter(Boolean).join('');
-  const stopBtn = a.tmux?.session ? `<button class="btn solid card-act-stop" data-act="card-kill-terminal" data-key="${esc(a.focusKey)}" data-session="${esc(a.tmux.session)}" title="Stop this Sheepdog-managed terminal session">Stop</button>` : '';
+  const stopping = stoppingSessions.has(a.focusKey);
+  const stopLabel = a.tmux?.session || a.ticket || a.title || a.repo || `${kindName(a.kind)} session`;
+  const stopBtn = a.focusKey
+    ? `<button class="btn solid card-act-stop" data-act="card-kill-terminal" data-key="${esc(a.focusKey)}" data-lane="${esc(curLane)}" data-host="${esc(a.hostName)}" data-session="${esc(stopLabel)}" ${stopping ? 'disabled' : ''} title="Stop this agent on ${esc(a.hostName)} and move the session to History">${stopping ? 'Stopping…' : 'Stop & remove'}</button>`
+    : '';
   const srv = a.leasiServer;
   const starting = startingServers.has(a.focusKey);
   const serverBtn = srv
@@ -480,11 +487,63 @@ function card(a) {
   </div>`;
 }
 
+function sessionHistoryOf(s = S) {
+  return Array.isArray(s?.sessionHistory) ? s.sessionHistory : [];
+}
+
+function historyCard(e) {
+  const title = e.title || e.prompt || e.sessionName || `${kindName(e.kind)} in ${e.repo || e.cwd || '?'}`;
+  const resuming = resumingHistory.has(e.id);
+  const stoppedWhen = e.stoppedAt ? agoMs(e.stoppedAt) : '';
+  const stoppedTitle = e.stoppedAt ? `Stopped ${clock(e.stoppedAt)}` : '';
+  return `<div class="card idle history-card" data-history-id="${esc(e.id)}">
+    <div class="band history-band">
+      <div class="band-left">
+        <span class="band-status">Stopped</span>
+        <span class="chip host">${esc(e.hostName || e.hostId)}</span>
+        <span class="chip">${kindName(e.kind)}</span>
+        ${e.sessionName ? `<span class="chip mono">${esc(e.sessionName)}</span>` : ''}
+        ${e.lane ? `<span class="chip">${esc(laneLabel(e.lane))}</span>` : ''}
+        ${e.repo ? `<span class="repo">${esc(e.repo)}${e.branch ? `:${esc(e.branch)}` : ''}</span>` : ''}
+      </div>
+      <div class="band-right">
+        ${stoppedWhen ? `<span title="${esc(stoppedTitle)}">${esc(stoppedWhen)}</span>` : ''}
+      </div>
+    </div>
+    <div class="body">
+      <div class="card-info">
+        <div class="title">${ticketHtml(e.ticket)}<span class="card-title-text">${esc(title)}</span></div>
+        ${e.prompt && e.prompt !== title ? `<div class="prompt"><span class="prompt-lbl">Last prompt:</span> ${esc(e.prompt)}</div>` : ''}
+        ${e.cwd || e.sessionId ? `<div class="history-meta mono">${e.cwd ? `<span>${esc(e.cwd)}</span>` : ''}${e.sessionId ? `<span title="Session ID: ${esc(e.sessionId)}">id: ${esc(String(e.sessionId).slice(0, 12))}</span>` : ''}</div>` : ''}
+      </div>
+      <div class="card-actions">
+        <button class="btn primary" data-act="history-resume" data-id="${esc(e.id)}" ${resuming ? 'disabled' : ''} title="Resume this session on ${esc(e.hostName || e.hostId)}">${resuming ? 'Resuming…' : 'Resume'}</button>
+        <button class="btn solid card-act-stop" data-act="history-remove" data-id="${esc(e.id)}" ${resuming ? 'disabled' : ''} title="Remove this session from History">Delete</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function renderHistoryView(contentEl) {
+  const items = sessionHistoryOf(S);
+  if (!items.length) {
+    contentEl.innerHTML = `<div class="empty lane-empty"><b>No removed sessions in History.</b><div>When you click <b>Stop &amp; remove</b> on an agent, it stops on its VM and appears here so you can resume it later.</div></div>`;
+    return;
+  }
+  const html = `<div class="history-bar">
+      <span class="history-summary">${items.length} removed session${items.length === 1 ? '' : 's'}</span>
+      <button class="btn" data-act="history-clear" title="Clear all removed sessions from History">Clear history</button>
+    </div>
+    <div class="history-grid">${items.map(historyCard).join('')}</div>`;
+  if (contentEl.innerHTML !== html) contentEl.innerHTML = html;
+}
+
 function lanePickerHtml(agents) {
   const lanes = lanesOf();
-  if (UI.lane !== 'all' && !lanes.some((l) => normLane(l) === normLane(UI.lane))) UI.lane = 'all';
+  if (UI.lane !== 'all' && UI.lane !== HISTORY_LANE && !lanes.some((l) => normLane(l) === normLane(UI.lane))) UI.lane = 'all';
   const allTurn = agents.filter((a) => a.status === 'turn').length;
   const canRemove = lanes.length > 1;
+  const historyCount = sessionHistoryOf(S).length;
   const pills = [
     `<div class="lane-pill ${UI.lane === 'all' ? 'on' : ''}">
       <button class="lane-btn" data-act="lane-pick" data-lane="all">
@@ -496,7 +555,7 @@ function lanePickerHtml(agents) {
     ...lanes.map((l) => {
       const inLane = agents.filter((a) => normLane(a.lane) === normLane(l));
       const turn = inLane.filter((a) => a.status === 'turn').length;
-      const on = UI.lane !== 'all' && normLane(UI.lane) === normLane(l);
+      const on = UI.lane !== 'all' && UI.lane !== HISTORY_LANE && normLane(UI.lane) === normLane(l);
       return `<div class="lane-pill ${on ? 'on' : ''}" draggable="true" data-drag-lane="${esc(l)}" data-drop-lane="${esc(l)}">
         <button class="lane-btn" data-act="lane-pick" data-lane="${esc(l)}" title="Filter by ${esc(laneLabel(l))} · drag to reorder · drop a session card here">
           ${turn ? `<i class="lane-turn" title="${turn} waiting on you"></i>` : ''}
@@ -506,6 +565,13 @@ function lanePickerHtml(agents) {
         ${canRemove ? `<button class="lane-del" data-act="lane-remove" data-lane="${esc(l)}" title="Remove ${esc(laneLabel(l))} lane" aria-label="Remove ${esc(laneLabel(l))} lane">×</button>` : ''}
       </div>`;
     }),
+    `<span class="lane-sep" aria-hidden="true"></span>`,
+    `<div class="lane-pill history-pill ${UI.lane === HISTORY_LANE ? 'on' : ''}">
+      <button class="lane-btn" data-act="lane-pick" data-lane="${HISTORY_LANE}" title="View removed sessions and resume them">
+        <span>History</span>
+        <span class="lane-cnt">${historyCount}</span>
+      </button>
+    </div>`,
   ];
   const addCtl = UI.addingLane
     ? `<div class="lane-add-form">
@@ -544,6 +610,13 @@ function renderBoard() {
   const pickerHtml = lanePickerHtml(agents);
   if (pickerEl.innerHTML !== pickerHtml && !pickerEl.contains(document.activeElement)) {
     pickerEl.innerHTML = pickerHtml;
+  }
+
+  if (UI.lane === HISTORY_LANE) {
+    disposeAllCardTerminals();
+    renderHistoryView(contentEl);
+    alertOn(agents);
+    return;
   }
 
   const visible = UI.lane === 'all' ? agents : agents.filter((a) => normLane(a.lane) === normLane(UI.lane));
@@ -2123,16 +2196,68 @@ const actions = {
   },
   'card-kill-terminal': async (el) => {
     const key = el.dataset.key;
-    const sess = el.dataset.session || 'this terminal session';
-    if (!key || !confirm(`Stop ${sess}?`)) return;
-    el.disabled = true;
+    const sess = el.dataset.session || 'this session';
+    const lane = el.dataset.lane || '';
+    const host = el.dataset.host || 'its VM';
+    if (!key || stoppingSessions.has(key) || !confirm(`Stop ${sess} on ${host} and remove it from the view?`)) return;
+    stoppingSessions.add(key);
+    renderBoard();
     try {
-      await api('/api/sessions/kill', { key });
-      toast(`Stopped ${sess}`);
+      const res = await api('/api/sessions/kill', { key, lane });
+      disposeCardTerminal(key);
+      if (res.historyEntry && S) {
+        S.sessionHistory = [res.historyEntry, ...sessionHistoryOf(S).filter((e) => e.id !== res.historyEntry.id)];
+      }
+      toast(`Stopped & removed ${sess} (saved to History)`);
       await poll(true);
     } catch (e) {
       toast(e.message, true);
-      el.disabled = false;
+    } finally {
+      stoppingSessions.delete(key);
+      renderBoard();
+    }
+  },
+  'history-resume': async (el) => {
+    const id = el.dataset.id;
+    if (!id || resumingHistory.has(id)) return;
+    resumingHistory.add(id);
+    renderBoard();
+    toast('Resuming session…');
+    try {
+      const res = await api('/api/sessions/resume', { id });
+      if (S) S.sessionHistory = sessionHistoryOf(S).filter((e) => e.id !== id);
+      UI.lane = 'all';
+      toast(`Resumed ${res.sessionName} on ${res.hostName}`);
+      await poll(true);
+      for (const ms of [1000, 2500, 5000]) setTimeout(() => poll(true), ms);
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      resumingHistory.delete(id);
+      renderBoard();
+    }
+  },
+  'history-remove': async (el) => {
+    const id = el.dataset.id;
+    if (!id) return;
+    try {
+      await api('/api/sessions/history/remove', { id });
+      if (S) S.sessionHistory = sessionHistoryOf(S).filter((e) => e.id !== id);
+      renderBoard();
+      toast('Removed from History');
+    } catch (e) {
+      toast(e.message, true);
+    }
+  },
+  'history-clear': async () => {
+    if (!confirm('Clear all removed sessions from History?')) return;
+    try {
+      await api('/api/sessions/history/clear', {});
+      if (S) S.sessionHistory = [];
+      renderBoard();
+      toast('Cleared session history');
+    } catch (e) {
+      toast(e.message, true);
     }
   },
   'card-start-leasi-servers': async (el) => {

@@ -15,7 +15,7 @@ import * as sl from './slack.mjs';
 import * as history from './history.mjs';
 import { suggest as suggestTickets } from './tickets.mjs';
 import { getLanes, addLane, removeLane, reorderLanes, resolveAgentLane, moveAgentLane } from './lanes.mjs';
-import { addSession, manageSession, killSession, listWorkspaces } from './sessions.mjs';
+import { addSession, manageSession, killSession, resumeSession, listSessionHistory, removeSessionHistory, clearSessionHistory, isRecentlyStopped, listWorkspaces } from './sessions.mjs';
 import { leasiServerInfo, startLeasiServers } from './devservers.mjs';
 import { attachTerminalServer } from './pty.mjs';
 import { DEFAULTS } from './config.mjs';
@@ -92,7 +92,7 @@ function boardState() {
   const lanes = getLanes(c);
   const hosts = c.hosts.map((h) => {
     const s = hostState.get(h.id) || {};
-    const agents = (s.agents || []).map((a) => {
+    const agents = (s.agents || []).filter((a) => !isRecentlyStopped(h.id, a)).map((a) => {
       const fk = a.pid ? `${h.id}:${a.pid}` : '';
       const screen = a.screen || (fk ? cachedScreen(fk) : null) || a.transcript || null;
       return {
@@ -126,6 +126,7 @@ function boardState() {
     cmuxBlocked,
     today: c.board.showToday ? history.today(reviewMe(c)) : null,
     sessions: { lastWorkspace: c.sessions?.lastWorkspace || 'leasi', lastHostId: c.sessions?.lastHostId || '', lastKind: c.sessions?.lastKind || 'agy', workspaces: listWorkspaces(c) },
+    sessionHistory: listSessionHistory(),
     settings: { idleMinutes: c.idleMinutes, alerts: c.alerts, board: { ...c.board, lanes }, ticketLink: c.tickets.link },
     ticketSuggestion: ticketSuggestion(),
   };
@@ -180,12 +181,21 @@ const routes = {
     return res;
   },
   'POST /api/sessions/kill': async (b) => {
-    if (!/^[\w.-]+:\d+$/.test(b.key || '')) throw new Error('Invalid session key');
-    const res = await killSession({ key: b.key });
+    if (!/^[\w.-]+:[\w.-]+$/.test(b.key || '')) throw new Error('Invalid session key');
+    const res = await killSession({ key: b.key, lane: b.lane });
     await refreshHosts();
     for (const ms of [800, 2000]) setTimeout(refreshHosts, ms).unref?.();
     return res;
   },
+  'POST /api/sessions/resume': async (b) => {
+    const res = await resumeSession({ id: b.id });
+    await new Promise((r) => setTimeout(r, 800));
+    await refreshHosts();
+    for (const ms of [1200, 3000, 5000]) setTimeout(refreshHosts, ms).unref?.();
+    return res;
+  },
+  'POST /api/sessions/history/remove': (b) => removeSessionHistory(b.id),
+  'POST /api/sessions/history/clear': () => clearSessionHistory(),
   'POST /api/sessions/start-leasi-servers': async (b) => {
     if (!/^[\w.-]+:\d+$/.test(b.key || '')) throw new Error('Invalid session key');
     return startLeasiServers({ key: b.key });
