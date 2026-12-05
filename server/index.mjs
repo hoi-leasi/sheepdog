@@ -17,13 +17,20 @@ import { suggest as suggestTickets } from './tickets.mjs';
 import { getLanes, addLane, removeLane, reorderLanes, resolveAgentLane, moveAgentLane } from './lanes.mjs';
 import { addSession, manageSession, killSession, listWorkspaces } from './sessions.mjs';
 import { leasiServerInfo, startLeasiServers } from './devservers.mjs';
+import { attachTerminalServer } from './pty.mjs';
 import { DEFAULTS } from './config.mjs';
 import { log, loop, run } from './util.mjs';
 
 // SHEEPDOG_PORT=0 picks a free port (the Mac app does this) and reports it on stdout.
 let PORT = Number(process.env.SHEEPDOG_PORT ?? 4848);
-const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PUBLIC = path.join(ROOT, 'public');
 const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/style.css': 'style.css', '/sounds.js': 'sounds.js', '/icon.svg': 'icon.svg' };
+const VENDOR = {
+  '/vendor/xterm.js': path.join(ROOT, 'node_modules', '@xterm', 'xterm', 'lib', 'xterm.js'),
+  '/vendor/xterm.css': path.join(ROOT, 'node_modules', '@xterm', 'xterm', 'css', 'xterm.css'),
+  '/vendor/addon-fit.js': path.join(ROOT, 'node_modules', '@xterm', 'addon-fit', 'lib', 'addon-fit.js'),
+};
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
 
 // ---------------------------------------------------------------- state for the board
@@ -356,6 +363,14 @@ function allowed(req) {
   return (req.headers['content-type'] || '').startsWith('application/json');
 }
 
+function allowedWs(req) {
+  const hostOk = new RegExp(`^(127\\.0\\.0\\.1|localhost):${PORT}$`).test(req.headers.host || '');
+  if (!hostOk) return false;
+  const origin = req.headers.origin;
+  if (origin && !new RegExp(`^http://(127\\.0\\.0\\.1|localhost):${PORT}$`).test(origin)) return false;
+  return true;
+}
+
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let body = '';
@@ -369,11 +384,13 @@ async function handler(req, res) {
   if (!allowed(req)) { res.writeHead(403, headers).end('Forbidden'); return; }
   const url = new URL(req.url, `http://${req.headers.host}`);
   const file = req.method === 'GET' && STATIC[url.pathname];
-  if (file) {
+  const vendorFile = req.method === 'GET' && VENDOR[url.pathname];
+  if (file || vendorFile) {
     try {
-      const buf = await readFile(path.join(PUBLIC, file));
-      res.writeHead(200, { ...headers, 'Content-Type': TYPES[path.extname(file)],
-        'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'" }).end(buf);
+      const fullPath = file ? path.join(PUBLIC, file) : vendorFile;
+      const buf = await readFile(fullPath);
+      res.writeHead(200, { ...headers, 'Content-Type': TYPES[path.extname(fullPath)],
+        'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws://127.0.0.1:* ws://localhost:*; frame-ancestors 'none'" }).end(buf);
     } catch { res.writeHead(500, headers).end(); }
     return;
   }
@@ -397,6 +414,8 @@ if (process.env.SHEEPDOG_APP) {
   process.stdin.resume();
 }
 const server = http.createServer(handler);
+const terminalServer = attachTerminalServer(server, { isAllowed: allowedWs });
+process.on('exit', () => terminalServer.closeAll());
 server.on('error', (e) => {
   if (e.code === 'EADDRINUSE') { console.error(`Port ${PORT} is in use. Is Sheepdog already running? Set SHEEPDOG_PORT to use another.`); process.exit(1); }
   throw e;

@@ -130,10 +130,10 @@ function ticketHtml(t) {
     : `<span class="tk">${esc(t)}</span>`;
 }
 
-const cardDrafts = new Map(); // focusKey -> draft text
 const startingServers = new Set(); // focusKeys currently restarting Leasi backend/frontend servers
-const fullScreenCards = new Set(); // focusKey -> show full terminal capture
-const cardScreenCache = new Map(); // focusKey -> last non-empty terminal screen text
+const fullScreenCards = new Set(); // focusKey -> tall/full terminal height
+const cardScreenCache = new Map(); // focusKey -> last non-empty terminal screen text (non-tmux fallback)
+const cardTerminals = new Map(); // focusKey -> live embedded xterm.js terminal instance
 const collapsedCards = new Set((() => {
   try { return JSON.parse(localStorage.getItem('sheepdog.collapsedCards') || '[]'); } catch { return []; }
 })());
@@ -141,6 +141,236 @@ function saveCollapsedCards() {
   try { localStorage.setItem('sheepdog.collapsedCards', JSON.stringify([...collapsedCards])); } catch {}
 }
 const cardKeyOf = (a) => a.focusKey || a.key;
+const hasEmbeddedTerminal = (a) => Boolean(a?.tmux?.session);
+
+const XTERM_THEME = {
+  background: '#111216',
+  foreground: '#DCDCE2',
+  cursor: '#F5A524',
+  cursorAccent: '#111216',
+  selectionBackground: 'rgba(10, 132, 255, 0.35)',
+  black: '#1c1d22',
+  red: '#ff6961',
+  green: '#32d74b',
+  yellow: '#f5a524',
+  blue: '#409cff',
+  magenta: '#bf5af2',
+  cyan: '#64d2ff',
+  white: '#e5e5ea',
+  brightBlack: '#636366',
+  brightRed: '#ff8a80',
+  brightGreen: '#66e67a',
+  brightYellow: '#ffd60a',
+  brightBlue: '#70b5ff',
+  brightMagenta: '#da8fff',
+  brightCyan: '#8ce0ff',
+  brightWhite: '#ffffff',
+};
+
+function sendTermResize(entry) {
+  if (!entry || entry.disposed || !entry.ws || entry.ws.readyState !== WebSocket.OPEN) return;
+  try {
+    entry.ws.send(JSON.stringify({ type: 'resize', cols: entry.term.cols, rows: entry.term.rows }));
+  } catch {}
+}
+
+function fitCardTerminal(entry) {
+  if (!entry || entry.disposed) return;
+  try {
+    if (!entry.wrapEl.isConnected || entry.wrapEl.offsetWidth < 40 || entry.wrapEl.offsetHeight < 40) return;
+    entry.fitAddon.fit();
+    sendTermResize(entry);
+  } catch {}
+}
+
+function disposeCardTerminal(k) {
+  const entry = cardTerminals.get(k);
+  if (!entry) return;
+  entry.disposed = true;
+  clearTimeout(entry.reconnectTimer);
+  clearTimeout(entry.fitTimer);
+  try { entry.ro?.disconnect(); } catch {}
+  try { entry.ws?.close(); } catch {}
+  try { entry.term?.dispose(); } catch {}
+  cardTerminals.delete(k);
+}
+
+function disposeAllCardTerminals() {
+  for (const k of [...cardTerminals.keys()]) disposeCardTerminal(k);
+}
+
+function setTermStatus(entry, text, isErr = false) {
+  if (!entry?.statusEl) return;
+  if (!text) {
+    entry.statusEl.hidden = true;
+    entry.statusEl.textContent = '';
+    entry.statusEl.classList.remove('err');
+    return;
+  }
+  entry.statusEl.hidden = false;
+  entry.statusEl.textContent = text;
+  entry.statusEl.classList.toggle('err', isErr);
+}
+
+function connectCardTerminal(k, entry) {
+  if (!entry || entry.disposed) return;
+  clearTimeout(entry.reconnectTimer);
+  if (entry.ws && (entry.ws.readyState === WebSocket.OPEN || entry.ws.readyState === WebSocket.CONNECTING)) {
+    try { entry.ws.close(); } catch {}
+  }
+  setTermStatus(entry, 'Connecting to terminal…');
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const cols = entry.term.cols || 100;
+  const rows = entry.term.rows || 24;
+  const ws = new WebSocket(`${proto}//${location.host}/api/terminal/ws?key=${encodeURIComponent(k)}&cols=${cols}&rows=${rows}`);
+  entry.ws = ws;
+
+  ws.addEventListener('open', () => {
+    if (entry.disposed || entry.ws !== ws) return;
+    setTermStatus(entry, '');
+    fitCardTerminal(entry);
+    sendTermResize(entry);
+  });
+
+  ws.addEventListener('message', (ev) => {
+    if (entry.disposed || entry.ws !== ws) return;
+    if (typeof ev.data === 'string') entry.term.write(ev.data);
+  });
+
+  ws.addEventListener('close', (ev) => {
+    if (entry.disposed || entry.ws !== ws) return;
+    const reason = ev.reason ? ` (${ev.reason})` : '';
+    setTermStatus(entry, `Terminal disconnected${reason} · Click to reconnect`, ev.code >= 4000);
+    // Auto-reconnect briefly if the card is still live
+    if (ev.code !== 4404) {
+      entry.reconnectTimer = setTimeout(() => {
+        if (!entry.disposed && entry.wrapEl.isConnected) connectCardTerminal(k, entry);
+      }, 2000);
+    }
+  });
+
+  ws.addEventListener('error', () => {
+    if (entry.disposed || entry.ws !== ws) return;
+    setTermStatus(entry, 'Terminal connection error · Click to reconnect', true);
+  });
+}
+
+function mountCardTerminal(k, session, wrapEl) {
+  if (!window.Terminal || !window.FitAddon?.FitAddon) return;
+  const hostEl = wrapEl.querySelector('[data-term-host]');
+  const statusEl = wrapEl.querySelector('[data-term-status]');
+  if (!hostEl) return;
+
+  const existing = cardTerminals.get(k);
+  if (existing && existing.hostEl === hostEl && existing.session === session && !existing.disposed) {
+    fitCardTerminal(existing);
+    return;
+  }
+  if (existing) disposeCardTerminal(k);
+
+  hostEl.innerHTML = '';
+  const term = new window.Terminal({
+    cursorBlink: true,
+    fontFamily: "ui-monospace, 'SF Mono', Menlo, Consolas, monospace",
+    fontSize: 12,
+    lineHeight: 1.3,
+    scrollback: 5000,
+    theme: XTERM_THEME,
+  });
+  const fitAddon = new window.FitAddon.FitAddon();
+  term.loadAddon(fitAddon);
+  term.open(hostEl);
+
+  const entry = {
+    term,
+    fitAddon,
+    ws: null,
+    wrapEl,
+    hostEl,
+    statusEl,
+    ro: null,
+    session,
+    reconnectTimer: null,
+    fitTimer: null,
+    disposed: false,
+  };
+  cardTerminals.set(k, entry);
+
+  term.attachCustomKeyEventHandler((ev) => {
+    if (ev.type !== 'keydown') return true;
+    // Allow Cmd+C to copy when text is selected in xterm
+    if (ev.metaKey && !ev.ctrlKey && !ev.altKey && ev.key.toLowerCase() === 'c' && term.hasSelection()) {
+      navigator.clipboard?.writeText(term.getSelection()).catch(() => {});
+      return false;
+    }
+    // Let browser/WKWebView handle Cmd+V paste, Cmd+, settings, Cmd+N new session
+    if (ev.metaKey && !ev.ctrlKey && !ev.altKey && ['v', ',', 'n'].includes(ev.key.toLowerCase())) {
+      return false;
+    }
+    return true;
+  });
+
+  term.onData((data) => {
+    if (entry.disposed || !entry.ws || entry.ws.readyState !== WebSocket.OPEN) return;
+    try { entry.ws.send(JSON.stringify({ type: 'input', data })); } catch {}
+  });
+
+  term.onResize(({ cols, rows }) => {
+    if (entry.disposed || !entry.ws || entry.ws.readyState !== WebSocket.OPEN) return;
+    try { entry.ws.send(JSON.stringify({ type: 'resize', cols, rows })); } catch {}
+  });
+
+  wrapEl.addEventListener('focusin', () => wrapEl.classList.add('focused'));
+  wrapEl.addEventListener('focusout', () => {
+    if (!wrapEl.contains(document.activeElement)) wrapEl.classList.remove('focused');
+  });
+  wrapEl.addEventListener('mousedown', (ev) => {
+    if (ev.target === statusEl) {
+      connectCardTerminal(k, entry);
+      term.focus();
+      return;
+    }
+    requestAnimationFrame(() => term.focus());
+  });
+
+  if (typeof ResizeObserver !== 'undefined') {
+    entry.ro = new ResizeObserver(() => {
+      clearTimeout(entry.fitTimer);
+      entry.fitTimer = setTimeout(() => fitCardTerminal(entry), 50);
+    });
+    entry.ro.observe(wrapEl);
+  }
+
+  requestAnimationFrame(() => {
+    fitCardTerminal(entry);
+    connectCardTerminal(k, entry);
+  });
+}
+
+function syncCardTerminals(visibleAgents) {
+  const activeKeys = new Set();
+  for (const a of visibleAgents) {
+    const k = cardKeyOf(a);
+    if (!hasEmbeddedTerminal(a) || collapsedCards.has(k)) continue;
+    activeKeys.add(k);
+    const wrapEl = document.querySelector(`.card[data-focus-key="${CSS.escape(k)}"] .card-term-wrap`);
+    if (wrapEl) mountCardTerminal(k, a.tmux.session, wrapEl);
+  }
+  for (const k of [...cardTerminals.keys()]) {
+    if (!activeKeys.has(k)) disposeCardTerminal(k);
+  }
+}
+
+function focusCardTerminal(k) {
+  const entry = cardTerminals.get(k);
+  if (entry && !entry.disposed) {
+    entry.term.focus();
+    return true;
+  }
+  return false;
+}
+
+window.addEventListener('beforeunload', disposeAllCardTerminals);
 
 function cardBandHtml(a) {
   const k = cardKeyOf(a);
@@ -149,6 +379,7 @@ function cardBandHtml(a) {
   const pct = a.contextPct != null ? `${a.contextPct}% ctx` : null;
   const full = fullScreenCards.has(k);
   const collapsed = collapsedCards.has(k);
+  const embedded = hasEmbeddedTerminal(a);
   const hasScreen = !!(a.screen || a.question || cardScreenCache.get(k));
   const lanes = lanesOf();
   const curLane = a.lane || lanes.at(-1) || 'misc';
@@ -168,7 +399,7 @@ function cardBandHtml(a) {
           ${lanes.map((l) => `<option value="${esc(l)}" ${normLane(curLane) === normLane(l) ? 'selected' : ''}>${esc(laneLabel(l))}</option>`).join('')}
         </select>
       </label>
-      ${!collapsed && hasScreen ? `<button class="band-btn" data-act="card-full" data-key="${esc(k)}" title="Toggle between compact question view and full terminal output">${full ? 'Compact view' : 'Full terminal'}</button>` : ''}
+      ${!collapsed && (embedded || hasScreen) ? `<button class="band-btn" data-act="card-full" data-key="${esc(k)}" title="${embedded ? 'Toggle taller terminal height' : 'Toggle between compact question view and full terminal output'}">${embedded ? (full ? 'Compact height' : 'Tall terminal') : (full ? 'Compact view' : 'Full terminal')}</button>` : ''}
       <span>${dur(a.since)}</span>
     </div>`;
 }
@@ -209,31 +440,12 @@ function cardActionsHtml(a) {
 }
 
 function cardReplyHtml(a) {
-  const title = a.title || a.prompt || `${kindName(a.kind)} in ${a.repo || '?'}`;
-  if (!a.canReply) {
-    return `<div class="card-noreply">
-      <span>Not in a Sheepdog-managed terminal yet.</span>
-      ${a.pid ? `<button class="btn solid card-manage-btn" data-act="card-manage-terminal" data-key="${esc(a.focusKey)}" title="Move/resume this session into a Sheepdog-managed terminal so you can send and read messages without cmux">Manage terminal in Sheepdog</button>` : ''}
-    </div>`;
-  }
-  const draft = cardDrafts.get(a.focusKey) || '';
-  return `<div class="card-keys">
-      <span class="keys-lbl">Quick keys:</span>
-      <button class="btn solid" data-act="card-key" data-key="${esc(a.focusKey)}" data-text="1" title="Send 1">1</button>
-      <button class="btn solid" data-act="card-key" data-key="${esc(a.focusKey)}" data-text="2" title="Send 2">2</button>
-      <button class="btn solid" data-act="card-key" data-key="${esc(a.focusKey)}" data-text="3" title="Send 3">3</button>
-      <span class="sep"></span>
-      <button class="btn solid" data-act="card-key" data-key="${esc(a.focusKey)}" data-press="up" title="Arrow up">↑</button>
-      <button class="btn solid" data-act="card-key" data-key="${esc(a.focusKey)}" data-press="down" title="Arrow down">↓</button>
-      <button class="btn solid" data-act="card-key" data-key="${esc(a.focusKey)}" data-press="enter" title="Press Enter">⏎ Enter</button>
-      <button class="btn solid" data-act="card-key" data-key="${esc(a.focusKey)}" data-press="escape" title="Press Escape (interrupts most agents)">Esc</button>
-      <button class="btn solid" data-act="card-key" data-key="${esc(a.focusKey)}" data-press="ctrl+c" title="Press Ctrl+C">Ctrl+C</button>
-      <button class="btn solid" data-act="card-key" data-key="${esc(a.focusKey)}" data-press="shift+tab" title="Shift+Tab (switch mode)">⇧⇥</button>
-    </div>
-    <div class="card-input-row">
-      <textarea class="field card-input" rows="2" data-card-input="${esc(a.focusKey)}" placeholder="Write directly to ${esc(a.ticket || title)}… (Enter to send, Shift+Enter for new line)">${esc(draft)}</textarea>
-      <button class="btn primary big" data-act="card-send" data-key="${esc(a.focusKey)}">Send</button>
-    </div>`;
+  if (hasEmbeddedTerminal(a)) return '';
+  return `<div class="card-noreply">
+    <span>${a.canReply ? 'Running in an external terminal.' : 'Not in a Sheepdog-managed terminal yet.'}</span>
+    ${a.pid ? `<button class="btn solid card-manage-btn" data-act="card-manage-terminal" data-key="${esc(a.focusKey)}" title="Move/resume this session into a Sheepdog-managed terminal so you can interact with the live terminal right inside Sheepdog">Open inside Sheepdog terminal</button>` : ''}
+    ${a.focusable ? `<button class="btn solid" data-act="reply-open-key" data-key="${esc(a.focusKey)}">Open external tab ↗</button>` : ''}
+  </div>`;
 }
 
 function cardScreenText(a) {
@@ -249,16 +461,21 @@ function cardScreenText(a) {
 
 function card(a) {
   const k = cardKeyOf(a);
-  const scr = cardScreenText(a);
+  const embedded = hasEmbeddedTerminal(a);
+  const scr = embedded ? '' : cardScreenText(a);
   const full = fullScreenCards.has(k);
   const collapsed = collapsedCards.has(k);
-  return `<div class="card ${a.status}${collapsed ? ' collapsed' : ''}" data-card-key="${esc(a.key)}" data-focus-key="${esc(k)}" data-lane="${esc(a.lane || '')}">
+  const replyHtml = cardReplyHtml(a);
+  const termHtml = embedded
+    ? `<div class="card-term-wrap ${full ? 'full' : ''}" data-term-key="${esc(k)}"><div class="card-term-status" data-term-status>Connecting to terminal…</div><div class="card-term-host" data-term-host></div></div>`
+    : `<pre class="card-screen ${full ? 'full' : ''}" ${scr ? '' : 'hidden'}>${esc(scr)}</pre>`;
+  return `<div class="card ${a.status}${collapsed ? ' collapsed' : ''}" data-card-key="${esc(a.key)}" data-focus-key="${esc(k)}" data-lane="${esc(a.lane || '')}" data-embedded="${embedded ? 1 : 0}">
     <div class="band" draggable="true" data-drag-key="${esc(a.key)}" data-act="card-collapse" data-key="${esc(k)}" role="button" aria-expanded="${!collapsed}" title="${collapsed ? 'Click to expand session' : 'Click to collapse session'}">${cardBandHtml(a)}</div>
     <div class="body">
       <div class="card-info">${cardInfoHtml(a)}</div>
-      <pre class="card-screen ${full ? 'full' : ''}" ${scr ? '' : 'hidden'}>${esc(scr)}</pre>
+      ${termHtml}
       <div class="card-actions">${cardActionsHtml(a)}</div>
-      <div class="card-reply" data-can-reply="${a.canReply ? 1 : 0}">${cardReplyHtml(a)}</div>
+      <div class="card-reply" data-can-reply="${a.canReply ? 1 : 0}" ${replyHtml ? '' : 'hidden'}>${replyHtml}</div>
     </div>
   </div>`;
 }
@@ -331,11 +548,13 @@ function renderBoard() {
 
   const visible = UI.lane === 'all' ? agents : agents.filter((a) => normLane(a.lane) === normLane(UI.lane));
   if (!allAgents.length) {
+    disposeAllCardTerminals();
     contentEl.innerHTML = `<div class="empty"><div class="pic"><img src="/icon.svg" alt="" width="64" height="64"></div><b>No agents running.</b><div>Start Claude Code, Codex, Gemini CLI or Antigravity (agy)<br>on a watched machine and it will appear here.</div></div>`;
     alertOn(allAgents);
     return;
   }
   if (!agents.length) {
+    disposeAllCardTerminals();
     const parts = [];
     if (!showIdle) {
       const n = allAgents.filter((a) => a.status === 'idle').length;
@@ -355,6 +574,7 @@ function renderBoard() {
     return;
   }
   if (!visible.length) {
+    disposeAllCardTerminals();
     contentEl.innerHTML = `<div class="empty lane-empty"><b>No sessions in ${esc(laneLabel(UI.lane))}.</b><div>Move a session card to this lane using its Lane selector, or view all active sessions.</div><button class="btn solid" data-act="lane-pick" data-lane="all">Show all (${agents.length})</button></div>`;
     alertOn(allAgents);
     return;
@@ -362,8 +582,10 @@ function renderBoard() {
 
   let grid = contentEl.querySelector('.grid');
   if (!grid) {
+    disposeAllCardTerminals();
     contentEl.innerHTML = `<div class="grid">${visible.map(card).join('')}</div>`;
     for (const pre of contentEl.querySelectorAll('.card-screen')) pre.scrollTop = pre.scrollHeight;
+    syncCardTerminals(visible);
     alertOn(agents);
     return;
   }
@@ -371,12 +593,22 @@ function renderBoard() {
   for (const el of grid.querySelectorAll('.card[data-card-key]')) existing.set(el.dataset.cardKey, el);
   const liveKeys = new Set(visible.map((a) => a.key));
   for (const [k, el] of existing) {
-    if (!liveKeys.has(k)) { el.remove(); existing.delete(k); cardScreenCache.delete( k ); }
+    if (!liveKeys.has(k)) {
+      disposeCardTerminal(el.dataset.focusKey || k);
+      el.remove();
+      existing.delete(k);
+      cardScreenCache.delete(k);
+    }
   }
   visible.forEach((a, idx) => {
     const k = cardKeyOf(a);
+    const embedded = hasEmbeddedTerminal(a);
     let el = existing.get(a.key);
-    if (!el) {
+    if (!el || el.dataset.embedded !== (embedded ? '1' : '0')) {
+      if (el) {
+        disposeCardTerminal(el.dataset.focusKey || k);
+        el.remove();
+      }
       const tmp = document.createElement('div');
       tmp.innerHTML = card(a);
       el = tmp.firstElementChild;
@@ -388,7 +620,6 @@ function renderBoard() {
     const collapsed = collapsedCards.has(k);
     el.className = `card ${a.status}${collapsed ? ' collapsed' : ''}`;
     el.dataset.lane = a.lane || '';
-    const scr = cardScreenText(a);
     const bandEl = el.querySelector('.band');
     const bandHtml = cardBandHtml(a);
     if (bandEl) {
@@ -402,15 +633,21 @@ function renderBoard() {
     const infoEl = el.querySelector('.card-info');
     const infoHtml = cardInfoHtml(a);
     if (infoEl && infoEl.innerHTML !== infoHtml) infoEl.innerHTML = infoHtml;
-    const pre = el.querySelector('.card-screen');
-    if (pre) {
-      const full = fullScreenCards.has(k);
-      pre.classList.toggle('full', full);
-      pre.hidden = !scr;
-      if (pre.textContent !== scr) {
-        const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 30;
-        pre.textContent = scr;
-        if (atBottom) pre.scrollTop = pre.scrollHeight;
+    const full = fullScreenCards.has(k);
+    if (embedded) {
+      const termWrap = el.querySelector('.card-term-wrap');
+      if (termWrap) termWrap.classList.toggle('full', full);
+    } else {
+      const scr = cardScreenText(a);
+      const pre = el.querySelector('.card-screen');
+      if (pre) {
+        pre.classList.toggle('full', full);
+        pre.hidden = !scr;
+        if (pre.textContent !== scr) {
+          const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 30;
+          pre.textContent = scr;
+          if (atBottom) pre.scrollTop = pre.scrollHeight;
+        }
       }
     }
     const actionsEl = el.querySelector('.card-actions');
@@ -420,13 +657,16 @@ function renderBoard() {
     const canStr = String(a.canReply ? 1 : 0);
     if (replyEl && replyEl.dataset.canReply !== canStr) {
       replyEl.dataset.canReply = canStr;
-      replyEl.innerHTML = cardReplyHtml(a);
+      const rHtml = cardReplyHtml(a);
+      replyEl.innerHTML = rHtml;
+      replyEl.hidden = !rHtml;
     }
-    // Reorder only if the user isn't currently focused inside this card's input
+    // Reorder only if the user isn't currently focused inside this card
     if (grid.children[idx] !== el && !el.contains(document.activeElement)) {
       grid.insertBefore(el, grid.children[idx] || null);
     }
   });
+  syncCardTerminals(visible);
   alertOn(agents);
 }
 
@@ -483,8 +723,7 @@ function scrollToAgentCard(focusKey) {
   }
   if (!el) return;
   el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  const inp = el.querySelector('.card-input');
-  if (inp) inp.focus();
+  requestAnimationFrame(() => focusCardTerminal(focusKey));
 }
 
 async function moveSessionToLane(key, lane) {
@@ -1712,6 +1951,11 @@ const actions = {
     if (fullScreenCards.has(k)) fullScreenCards.delete(k);
     else fullScreenCards.add(k);
     renderBoard();
+    const entry = cardTerminals.get(k);
+    if (entry) {
+      requestAnimationFrame(() => fitCardTerminal(entry));
+      return;
+    }
     if (fullScreenCards.has(k)) {
       api(`/api/screen?key=${encodeURIComponent(k)}&lines=120`).then(({ text }) => {
         if (text) cardScreenCache.set(k, text);
@@ -1751,21 +1995,6 @@ const actions = {
     if (idx === -1 || targetIdx < 0 || targetIdx >= lanes.length) return;
     [lanes[idx], lanes[targetIdx]] = [lanes[targetIdx], lanes[idx]];
     await reorderLanesUi(lanes);
-  },
-  'card-key': (el) => {
-    const k = el.dataset.key;
-    if (!k) return;
-    sendCardMessage(k, el.dataset.text != null ? { text: el.dataset.text, enter: false } : { press: el.dataset.press });
-  },
-  'card-send': (el) => {
-    const k = el.dataset.key;
-    if (!k) return;
-    const inp = document.querySelector(`.card-input[data-card-input="${CSS.escape(k)}"]`);
-    const text = (inp ? inp.value : cardDrafts.get(k) || '').trim();
-    if (!text) return;
-    if (inp) { inp.value = ''; inp.focus(); }
-    cardDrafts.delete(k);
-    sendCardMessage(k, { text });
   },
   'lane-pick': (el) => {
     UI.lane = el.dataset.lane || 'all';
@@ -1865,6 +2094,7 @@ const actions = {
   'reply-key': (el) => sendReply(el.dataset.text != null ? { text: el.dataset.text, enter: false } : { press: el.dataset.press }),
   'reply-send': () => { const i = $('replyInput'); sendReply({ text: i.value }); i.value = ''; i.focus(); },
   'reply-open': () => { const k = UI.reply?.key; closeAll(); if (k) focusAgent(k); },
+  'reply-open-key': (el) => { if (el.dataset.key) focusAgent(el.dataset.key); },
   'copy-tmux': async (el) => {
     const sess = el.dataset.session;
     if (!sess) return;
@@ -2191,7 +2421,6 @@ document.addEventListener('change', (e) => {
 });
 document.addEventListener('input', (e) => {
   const el = e.target;
-  if (el.dataset?.cardInput) { cardDrafts.set(el.dataset.cardInput, el.value); return; }
   if (el.id === 'laneAddInput') { UI.newLane = el.value; return; }
   if (el.id === 'addSessionName') {
     UI.addSessionName = el.value;
@@ -2216,19 +2445,16 @@ document.addEventListener('focusin', (e) => {
   if (kind === 'slme' && !SL.members) searchMembers(e.target.value.trim());
 });
 document.addEventListener('keydown', (e) => {
-  if ((e.metaKey || e.ctrlKey) && e.key === ',') { e.preventDefault(); openSettings(); }
-  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') {
+  const inTerminal = !!e.target?.closest?.('.card-term-wrap');
+  if ((e.metaKey || (!inTerminal && e.ctrlKey)) && e.key === ',') { e.preventDefault(); openSettings(); return; }
+  if ((e.metaKey || (!inTerminal && e.ctrlKey)) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') {
     e.preventDefault();
     actions['session-add-open']();
     return;
   }
+  if (inTerminal) return;
   if (e.key === 'Escape' && UI.addingLane) { actions['lane-add-cancel'](); return; }
   if (e.key === 'Escape' && $('wizardScrim').hidden) closeAll();
-  if (e.key === 'Enter' && !e.shiftKey && e.target.dataset?.cardInput) {
-    e.preventDefault();
-    actions['card-send']({ dataset: { key: e.target.dataset.cardInput } });
-    return;
-  }
   if (e.key === 'Enter' && !e.shiftKey && e.target.id === 'herderInput') { e.preventDefault(); herderSend(); return; }
   if (e.key === 'Enter' && e.target.tagName === 'INPUT') {
     const map = { ghToken: 'gh-token', ghRepo: 'gh-repo-add', slToken: 'sl-token', newHost: 'host-add', wzHost: 'wz-host-add', ghBranches: 'gh-branches', cmuxPw: 'cmux-pw', replyInput: 'reply-send', herderKey: 'herder-key', herderBase: 'herder-key', laneAddInput: 'lane-add-save', settingsNewLane: 'settings-lane-add', addSessionName: 'session-add-submit', addSessionPrompt: 'session-add-submit' };

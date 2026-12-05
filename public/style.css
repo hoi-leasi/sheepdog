@@ -156,6 +156,7 @@ aside.prside { width: 264px; flex-shrink: 0; border-right: 1px solid var(--line)
 .card.collapsed .body { padding: 8px 14px; gap: 0; }
 .card.collapsed .prompt,
 .card.collapsed .card-screen,
+.card.collapsed .card-term-wrap,
 .card.collapsed .card-actions,
 .card.collapsed .card-reply { display: none; }
 .card.collapsed .title { font-size: 13.5px; }
@@ -171,6 +172,17 @@ a.tk:hover { color: #fff; background: rgba(255,255,255,.18); }
 .card-screen { margin: 0; max-height: 220px; overflow: auto; background: #111216; border: 1px solid rgba(255,255,255,.09); border-radius: 8px; padding: 10px 12px; font: 12px/1.4 var(--mono); color: #DCDCE2; white-space: pre-wrap; overflow-wrap: anywhere; }
 .card-screen.full { max-height: 440px; white-space: pre; }
 .card-screen[hidden] { display: none; }
+.card-term-wrap { position: relative; height: 340px; min-height: 180px; max-height: 75vh; resize: vertical; overflow: hidden; background: #111216; border: 1px solid rgba(255,255,255,.12); border-radius: 8px; padding: 6px 8px; transition: border-color .15s, box-shadow .15s; }
+.card-term-wrap.full { height: 560px; }
+.card-term-wrap.focused { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(10,132,255,.35); }
+.card.turn .card-term-wrap { border-color: rgba(245,165,36,.45); }
+.card.turn .card-term-wrap.focused { border-color: var(--amber); box-shadow: 0 0 0 1px rgba(245,165,36,.4); }
+.card-term-host { width: 100%; height: 100%; }
+.card-term-host .xterm { height: 100%; padding: 0; }
+.card-term-host .xterm-viewport { background-color: transparent !important; }
+.card-term-status { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; gap: 8px; background: rgba(17,18,22,.82); color: var(--text2); font: 500 12px -apple-system, system-ui, sans-serif; cursor: pointer; }
+.card-term-status[hidden] { display: none; }
+.card-term-status.err { color: #ff6961; }
 .card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .card-actions .btn { height: 26px; padding: 0 10px; font-size: 12px; font-weight: 600; }
 .card-act-stop { border-color: rgba(255,69,58,.35); background: rgba(255,69,58,.12); color: #ff6961; }
