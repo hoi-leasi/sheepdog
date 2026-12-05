@@ -175,6 +175,9 @@ a.tk:hover { color: #fff; background: rgba(255,255,255,.18); }
 .card-actions .btn { height: 26px; padding: 0 10px; font-size: 12px; font-weight: 600; }
 .card-act-stop { border-color: rgba(255,69,58,.35); background: rgba(255,69,58,.12); color: #ff6961; }
 .card-act-stop:hover:not(:disabled) { background: rgba(255,69,58,.24); color: #fff; }
+.card-act-server { border-color: rgba(48,209,88,.4); background: rgba(48,209,88,.14); color: #30d158; }
+.card-act-server:hover:not(:disabled) { background: rgba(48,209,88,.24); color: #fff; }
+.card-act-server:disabled { opacity: .45; cursor: not-allowed; }
 .card-act-notify { margin-left: auto; border-color: rgba(10,132,255,.4); background: rgba(10,132,255,.14); color: var(--blue); }
 .card-act-notify:hover:not(:disabled) { background: rgba(10,132,255,.24); color: #fff; }
 .card-act-notify:disabled { opacity: .45; cursor: not-allowed; }

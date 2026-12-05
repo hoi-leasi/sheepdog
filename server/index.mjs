@@ -16,6 +16,7 @@ import * as history from './history.mjs';
 import { suggest as suggestTickets } from './tickets.mjs';
 import { getLanes, addLane, removeLane, reorderLanes, resolveAgentLane, moveAgentLane } from './lanes.mjs';
 import { addSession, manageSession, killSession, listWorkspaces } from './sessions.mjs';
+import { leasiServerInfo, startLeasiServers } from './devservers.mjs';
 import { DEFAULTS } from './config.mjs';
 import { log, loop, run } from './util.mjs';
 
@@ -95,6 +96,7 @@ function boardState() {
         canReply: !!a.pid && canReply(fk),
         question: screen ? (a.screen || (fk && cachedScreen(fk)) ? questionOf(screen, 24) : screen) : null,
         lane: (a.headless || a.parent) ? null : resolveAgentLane(h.id, a, lanes),
+        leasiServer: (a.headless || a.parent) ? null : leasiServerInfo(a, c),
       };
     });
     return { id: h.id, name: h.name, type: h.type, enabled: h.enabled, ok: !!s.ok, at: s.at || 0, error: s.error || null, fix: s.fix || null,
@@ -176,6 +178,10 @@ const routes = {
     await refreshHosts();
     for (const ms of [800, 2000]) setTimeout(refreshHosts, ms).unref?.();
     return res;
+  },
+  'POST /api/sessions/start-leasi-servers': async (b) => {
+    if (!/^[\w.-]+:\d+$/.test(b.key || '')) throw new Error('Invalid session key');
+    return startLeasiServers({ key: b.key });
   },
 
   // statistics

@@ -167,13 +167,13 @@ if res.returncode != 0:
 print(json.dumps({"ok": True, "sessionName": name}))
 `;
 
-async function runHostPython(host, script, payload, timeoutMs = 15000) {
+export async function runHostPython(host, script, payload, timeoutMs = 15000) {
   const input = JSON.stringify(payload);
   let out;
   if (host.type === 'local') {
     const py = await localPython();
     if (!py) throw new Error(NO_PYTHON);
-    out = await run(py, ['-c', script], { input, timeout: Math.min(timeoutMs, 10000) });
+    out = await run(py, ['-c', script], { input, timeout: timeoutMs });
   } else {
     if (!validSshTarget(host.ssh)) throw new Error('Invalid SSH host');
     out = await run('ssh', [...SSH_OPTS, host.ssh, 'python3', '-c', shellQuote(script)], { input, timeout: timeoutMs });
@@ -220,7 +220,7 @@ export async function addSession({ name, workspaceId, hostId, kind, prompt } = {
   };
 }
 
-function findAgentAndHost(key, cfg = getConfig()) {
+export function findAgentAndHost(key, cfg = getConfig()) {
   const idx = String(key || '').lastIndexOf(':');
   if (idx <= 0) throw new Error('Invalid session key');
   const hostId = key.slice(0, idx);

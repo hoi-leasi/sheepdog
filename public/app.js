@@ -131,6 +131,7 @@ function ticketHtml(t) {
 }
 
 const cardDrafts = new Map(); // focusKey -> draft text
+const startingServers = new Set(); // focusKeys currently restarting Leasi backend/frontend servers
 const fullScreenCards = new Set(); // focusKey -> show full terminal capture
 const cardScreenCache = new Map(); // focusKey -> last non-empty terminal screen text
 const collapsedCards = new Set((() => {
@@ -198,8 +199,13 @@ function cardActionsHtml(a) {
     next ? `<button class="btn solid card-act-lane" data-act="card-move-lane" data-card-key="${esc(a.key)}" data-lane="${esc(next)}" title="Move session to ${esc(laneLabel(next))}">Move to ${esc(laneLabel(next))} →</button>` : '',
   ].filter(Boolean).join('');
   const stopBtn = a.tmux?.session ? `<button class="btn solid card-act-stop" data-act="card-kill-terminal" data-key="${esc(a.focusKey)}" data-session="${esc(a.tmux.session)}" title="Stop this Sheepdog-managed terminal session">Stop</button>` : '';
+  const srv = a.leasiServer;
+  const starting = startingServers.has(a.focusKey);
+  const serverBtn = srv
+    ? `<button class="btn solid card-act-server" data-act="card-start-leasi-servers" data-key="${esc(a.focusKey)}" data-target="${esc(srv.target || '')}" ${srv.canStart && !starting ? '' : 'disabled'} title="${srv.canStart ? `Stop ports 3000/3001 on ${esc(a.hostName)} and start Leasi backend & frontend for ${esc(srv.target)}` : 'No Leasi branch or ticket detected for this session'}">${starting ? 'Starting servers…' : `Start servers${srv.target ? ` (${esc(srv.target)})` : ''}`}</button>`
+    : '';
   const notifyBtn = `<button class="btn solid card-act-notify" data-act="card-notify-pr" data-key="${esc(a.focusKey)}" data-kind="${esc(a.kind || '')}" ${a.canReply ? '' : 'disabled'} title="${a.canReply ? `Send ${notifyCmd} to this session` : 'Manage terminal in Sheepdog to send commands'}">Notify pr-reviews</button>`;
-  return `${moveBtns}${stopBtn}${notifyBtn}`;
+  return `${moveBtns}${stopBtn}${serverBtn}${notifyBtn}`;
 }
 
 function cardReplyHtml(a) {
@@ -1897,6 +1903,28 @@ const actions = {
     } catch (e) {
       toast(e.message, true);
       el.disabled = false;
+    }
+  },
+  'card-start-leasi-servers': async (el) => {
+    const key = el.dataset.key;
+    const target = el.dataset.target || '';
+    if (!key || el.disabled || startingServers.has(key)) return;
+    startingServers.add(key);
+    renderBoard();
+    toast(`Restarting Leasi servers${target ? ` for ${target}` : ''}…`);
+    try {
+      const res = await api('/api/sessions/start-leasi-servers', { key });
+      const short = (p) => String(p || '').replace(/\/+$/, '').split('/').pop() || p;
+      const parts = [
+        res.backend?.dir ? `backend: ${short(res.backend.dir)}` : null,
+        res.frontend?.dir ? `frontend: ${short(res.frontend.dir)}` : null,
+      ].filter(Boolean);
+      toast(`Started Leasi servers for ${res.target || target}${parts.length ? ` (${parts.join(', ')})` : ''}`);
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      startingServers.delete(key);
+      renderBoard();
     }
   },
   'tab-pick': async (el) => {
