@@ -138,3 +138,9 @@ test('probe.py and terminal.mjs use printable delimiter in tmux -F (safe under L
   assert.doesNotMatch(probeSrc, /"-F",\s*"[^"]*\\t/);
   assert.doesNotMatch(termSrc, /'-F',\s*'[^']*\\t/);
 });
+
+test('Enter key in addSessionPrompt submits the add-session dialog', async () => {
+  const { readFileSync } = await import('node:fs');
+  const appSrc = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  assert.match(appSrc, /addSessionPrompt:\s*'session-add-submit'/);
+});

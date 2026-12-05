@@ -2203,7 +2203,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Enter' && !e.shiftKey && e.target.id === 'herderInput') { e.preventDefault(); herderSend(); return; }
   if (e.key === 'Enter' && e.target.tagName === 'INPUT') {
-    const map = { ghToken: 'gh-token', ghRepo: 'gh-repo-add', slToken: 'sl-token', newHost: 'host-add', wzHost: 'wz-host-add', ghBranches: 'gh-branches', cmuxPw: 'cmux-pw', replyInput: 'reply-send', herderKey: 'herder-key', herderBase: 'herder-key', laneAddInput: 'lane-add-save', settingsNewLane: 'settings-lane-add', addSessionName: 'session-add-submit' };
+    const map = { ghToken: 'gh-token', ghRepo: 'gh-repo-add', slToken: 'sl-token', newHost: 'host-add', wzHost: 'wz-host-add', ghBranches: 'gh-branches', cmuxPw: 'cmux-pw', replyInput: 'reply-send', herderKey: 'herder-key', herderBase: 'herder-key', laneAddInput: 'lane-add-save', settingsNewLane: 'settings-lane-add', addSessionName: 'session-add-submit', addSessionPrompt: 'session-add-submit' };
     const act = map[e.target.id];
     if (act) { e.preventDefault(); actions[act]({ dataset: {} }); }
   }
